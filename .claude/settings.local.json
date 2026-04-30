@@ -1,0 +1,43 @@
+{
+  "permissions": {
+    "allow": [
+      "Read",
+      "Write",
+      "Edit",
+      "Bash",
+      "Skill",
+      "TaskCreate",
+      "TaskUpdate",
+      "TaskList",
+      "WebSearch",
+      "WebFetch",
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "NotebookEdit",
+      "LSP",
+      "Agent",
+      "AskUserQuestion",
+      "ListMcpResourcesTool",
+      "ReadMcpResourceTool",
+      "mcp__plugin_context7_context7__query-docs",
+      "mcp__plugin_context7_context7__resolve-library-id",
+      "mcp__plugin_microsoft-docs_microsoft-learn__microsoft_code_sample_search",
+      "mcp__plugin_microsoft-docs_microsoft-learn__microsoft_docs_fetch",
+      "mcp__plugin_microsoft-docs_microsoft-learn__microsoft_docs_search"
+    ],
+    "deny": [
+      "Bash(rm *)",
+      "Bash(rmdir *)",
+      "Bash(git reset --hard *)",
+      "Bash(git push --force *)",
+      "Bash(git branch -D *)",
+      "Bash(git checkout -- *)",
+      "Bash(git restore *)",
+      "Bash(truncate *)",
+      "Bash(dd *)",
+      "Bash(mv *)"
+    ],
+    "defaultMode": "acceptEdits"
+  }
+}
