@@ -2,9 +2,14 @@
 
 ## 概述
 
-在 Enterprise AI Knowledge Agent 平台中增加工程图纸管理能力：上传 CAD 导出的 PDF 图纸，自动识别明细栏/明细表，提取 BOM（物料清单），并按多层级递归展开到零件级。
+在 Enterprise AI Knowledge Agent 平台中增加工程图纸管理能力。支持两条处理路径：
+
+- **通路 A (PDF 解析)**：上传 CAD 导出的 PDF 图纸，只读前 1-2 页提取标题栏和明细栏，获得 BOM
+- **通路 B (Excel 匹配)**：上传已有 Excel BOM 表，按图号匹配图纸 PDF，直接建立关联
 
 ## 架构
+
+### 通路 A: PDF 解析
 
 ```
 POST /api/drawings/upload (PDF)
@@ -12,19 +17,52 @@ POST /api/drawings/upload (PDF)
         ▼
   Celery Task: parse_drawing (queue=drawings, concurrency=2)
         │
-        ├─ 1. PyMuPDF 提取带坐标文本 (word-level with bbox)
-        ├─ 2. 检测标题栏 (右下角区域, 特征文本匹配)
-        ├─ 3. 检测明细栏表头 (标题栏上方, "序号""代号""名称""数量"等)
-        ├─ 4. 逐行提取 BOM 行 (按 y 坐标分组, x 坐标分列)
-        ├─ 5. 提取图号/图名存入 Drawing 表
-        ├─ 6. 存储 BOMItem 到数据库
-        └─ 7. 根据图号匹配已有图纸 → 建立装配关系
+        ├─ 1. fitz.open → 获取 page_count, 只读前 1-2 页
+        ├─ 2. 检测标题栏 (右下角区域, 特征文本匹配) → 图号+图名
+        ├─ 3. 检测明细栏表头 (标题栏上方)
+        ├─ 4. 逐行提取 BOM 行 (按 y 分组, x 分列)
+        ├─ 5. 存入 Drawing + BOMItem 表
+        ├─ 6. 根据图号匹配已有图纸 → 建立装配关系
+        └─ 7. doc.close() 立即释放内存
+```
+
+### 通路 B: Excel BOM 匹配
+
+```
+POST /api/drawings/bom/upload (Excel .xlsx/.csv)
+        │
+        ▼
+  Celery Task: parse_excel_bom
+        │
+        ├─ 1. pandas/openpyxl 解析 BOM 行
+        ├─ 2. 构建组件 → 零件的层级关系
+        ├─ 3. 按图号/代号 匹配 Drawing 表
+        │     匹配规则: 文件名前缀匹配 → 标题栏图号匹配
+        ├─ 4. 有匹配 → 写入 BOMItem.child_drawing_id
+        │     无匹配 → 创建占位 Drawing(仅图号, 无文件)
+        └─ 5. 标记 Excel 中未匹配的图号 → 提示上传
 
 GET /api/drawings/{id}/bom/tree
         │
-        └─ 按需递归: 未解析的零件图纸 → 读取 PDF 解析明细栏
-                         └─ 已解析的 → 从 DB 直接读取
+        └─ 通路 A+B 统一输出: 已解析(DB读取) + 未解析(按需递归)
 ```
+
+### 优化: PDF 只读前 N 页
+
+只处理包含标题栏和明细栏的页面（通常第 1 页，BOM 过长时到第 2 页），图纸内容页完全跳过：
+
+```python
+def parse_drawing_metadata(file_path: str, max_pages: int = 2):
+    doc = fitz.open(file_path)
+    for page_num in range(min(max_pages, doc.page_count)):
+        page = doc[page_num]
+        # 只提取文字坐标，不渲染图像
+        words = page.get_text("words")
+        # ...
+    doc.close()
+```
+
+这样大 PDF（上百页图纸集）也只加载 1-2 页，内存占用从几十 MB 降到几百 KB。
 
 ### 坐标自适应策略
 
@@ -76,13 +114,21 @@ class BOMItem(Base):
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | /api/drawings/upload | 上传图纸(异步解析) |
+| POST | /api/drawings/upload | 上传图纸 PDF (异步解析标题栏+明细栏) |
+| POST | /api/drawings/bom/upload | 上传 Excel BOM (匹配图纸或创建占位) |
 | GET | /api/drawings | 图纸列表 |
 | GET | /api/drawings/{id} | 图纸详情 |
 | GET | /api/drawings/{id}/bom | 单层 BOM |
 | GET | /api/drawings/{id}/bom/tree | 展开的多层 BOM 树 |
 | POST | /api/drawings/scan | 扫描目录批量解析 |
 | DELETE | /api/drawings/{id} | 删除图纸及 BOM 数据 |
+
+### 图号匹配逻辑 (Excel → PDF)
+
+1. 精确匹配: `excel 图号 == drawing.drawing_number`
+2. 文件名前缀匹配: `excel 图号出现在 PDF 文件名的前缀`
+3. 模糊匹配: 去除分隔符(`-`/`_`/空格)后对比
+4. 无匹配 → 创建占位 Drawing 记录, `status=no_file`, 前端提示用户补充上传
 
 ### 性能保障
 
