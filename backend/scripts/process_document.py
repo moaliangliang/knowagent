@@ -12,6 +12,7 @@ os.environ["OMP_NUM_THREADS"] = "2"
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from app.config import settings
 from app.rag.embedding import embed_passages
 from app.pipeline.document import extract_text_from_pdf, extract_text_from_docx, extract_text_from_markdown, extract_text_from_html
 from app.rag.chunker import chunk_document
@@ -72,6 +73,13 @@ def process(doc_id: uuid.UUID, file_path: str, filename: str):
 
         doc.status = "ready"
         session.commit()
+
+        # Notify via WeCom if this is a regulation document
+        try:
+            from app.wecom.notifier import notify_new_document
+            notify_new_document(filename, settings.platform_url)
+        except Exception:
+            pass
     except Exception as e:
         try:
             doc.status = "failed"
