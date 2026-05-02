@@ -29,9 +29,12 @@ Services: postgres:16 (pgvector) + redis:7 + backend (FastAPI) + worker (Celery)
 | `agent/tools.py` | `knowledge_retrieve`, `web_search` (placeholder), `calculator` |
 | `agent/state.py` | `AgentState(TypedDict)` with `messages: Annotated[list, add_messages]` |
 | `auth/router.py` | OIDC SSO login/logout/me, SessionMiddleware |
+| `auth/password.py` | Password login, set-password, admin user CRUD — JWT cookie auth |
+| `auth/utils.py` | bcrypt password hashing, JWT create/decode, invite tokens |
+| `auth/deps.py` | require_auth/optional_auth/require_admin dependencies |
 | `celery_app.py` | Celery app config (broker: Redis, JSON serializer) |
 | `tasks.py` | `process_document`, `parse_drawing_task`, `parse_excel_bom_task` |
-| `db/models.py` | Document, Chunk, Conversation, Message |
+| `db/models.py` | Document, Chunk, Conversation, Message, User, InviteToken |
 | `db/drawing_models.py` | Drawing, BOMItem — title block + BOM table storage |
 | `db/vector_store.py` | pgvector `ChunkVector`, `similarity_search()` with cosine_distance |
 | `pipeline/document.py` | extract→chunk dispatchers by extension (used by subprocess) |
@@ -56,11 +59,17 @@ Services: postgres:16 (pgvector) + redis:7 + backend (FastAPI) + worker (Celery)
 |---|---|
 | `app/chat/page.tsx` | SSE streaming chat with event-type tracking and CRLF handling |
 | `app/admin/page.tsx` | Document upload and status management |
+| `app/admin/users/page.tsx` | Admin user list, create, toggle active |
+| `app/login/page.tsx` | Username + password login form |
+| `app/invite/page.tsx` | Set password form for invite tokens |
 | `app/drawings/page.tsx` | Drawing list, PDF upload, Excel BOM import, BOM tree view |
 | `components/ChatMessage.tsx` | Message bubble with source citations |
 | `components/ChatInput.tsx` | Auto-resize textarea, Enter/Shift+Enter |
 | `components/DocumentList.tsx` | Upload area + status badges |
+| `components/Navbar.tsx` | Top nav with user name/role display, login/logout |
 | `lib/api.ts` | `sendMessage()`, `uploadDocument()`, `listDocuments()` |
+| `lib/auth-api.ts` | Login, set-password, admin user API calls |
+| `lib/context/AuthContext.tsx` | Auth state provider (user info, login/logout) |
 | `lib/drawing-api.ts` | Drawing + BOM API client |
 
 ### Docker Services (`docker-compose.yml`)
@@ -142,25 +151,22 @@ The agent graph uses LangChain message types internally, but DeepSeek expects Op
 ### SQLAlchemy `metadata` is reserved
 Use `meta = Column(..., name="metadata")` instead of `metadata` as column attribute name.
 
-### init_vector_store drops and recreates the vector table
-`ChunkVector.__table__.drop(bind=engine, checkfirst=True)` runs on startup. Safe for dev, but all embeddings are lost on restart.
+### Logging is configured on import
+`app/log.py` sets up structured logging (timestamp + level + module + message) via `setup_logging()`, called at module level in `main.py` and `tasks.py`. Configure level via `LOG_LEVEL` env var (default INFO). Third-party loggers (httpx, openai, etc.) are suppressed to WARNING.
 
 ### Drawing DB tables are separate from RAG tables
 `init_drawing_db()` in `db/drawing_models.py` creates its own `drawings` and `bom_items` tables. Called alongside `init_db()` in startup.
+
+### Auth: JWT cookie with dev mode bypass
+Auth uses a `session` cookie with JWT. When OIDC is not configured (no env vars), dev mode returns a dummy admin user via `auth/deps.py:_is_dev_mode()`. Password auth (`auth/password.py`) shares the same JWT secret and cookie name as OIDC auth (`auth/router.py`). Admin bootstrap creates default `admin`/`admin123` on first startup. Invite tokens expire after 7 days.
 
 ## Known Issues
 
 ### Large PDFs may still OOM
 Documents with >3000 chunks (e.g., 34MB/2154-page PDF) are prone to OOM during batch embedding despite batch_size=20. The subprocess approach helps but is not a complete fix. Workaround: split large PDFs before uploading.
 
-### web_search is a placeholder
-Returns "Web search is not yet configured." — needs integration with SerpAPI, Tavily, etc.
-
-### No conversation history in agent state
-Each request starts a fresh `AgentState` with only the current message. History in DB is for display only.
-
-### get_bom_tree is synchronous
-Uses `async def` but SQLAlchemy calls are sync. Fine for local operations; switch to `asyncio.to_thread` or async SQLAlchemy for production under load.
+### Web search requires SEARCH_API_KEY
+`web_search` uses Azure Bing Search API v7. Set `SEARCH_API_KEY` in `.env` to enable (Free tier: 1000 req/month). Returns "not configured" otherwise. DuckDuckGo is not an option — connection times out from Chinese servers.
 
 ### Docker Hub in China
 Add registry mirrors to `~/.docker/daemon.json`, then restart Docker Desktop. PyPI mirror: `https://pypi.tuna.tsinghua.edu.cn/simple`. HF mirror: `HF_ENDPOINT=https://hf-mirror.com`.
@@ -212,6 +218,11 @@ curl -s -X POST http://localhost:8000/api/drawings/scan
 
 # Upload a document
 curl -s -X POST http://localhost:8000/api/documents/upload -F "file=@/path/to/doc.pdf"
+
+# Auth
+curl -s -X POST http://localhost:8000/api/auth/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"admin123"}'
+curl -s http://localhost:8000/api/auth/me -b 'session=<token>'
+curl -s http://localhost:8000/api/auth/admin/users -b 'session=<token>'
 
 # Run processing subprocess manually
 docker compose exec -T backend python3 -m scripts.process_document <doc_id> <file_path> <filename>

@@ -26,6 +26,7 @@ JWT_EXPIRE_HOURS = 24
 oauth = OAuth()
 
 _initialized = False
+_oidc_configured = True  # will be set to False if OIDC env vars are missing
 
 
 def init_auth(app):
@@ -42,7 +43,9 @@ def init_auth(app):
     client_id = os.environ.get("OIDC_CLIENT_ID", "")
     client_secret = os.environ.get("OIDC_CLIENT_SECRET", "")
 
+    global _oidc_configured
     if client_id and client_secret and issuer:
+        _oidc_configured = True
         oauth.register(
             name="sso",
             server_metadata_url=f"{issuer}/.well-known/openid-configuration",
@@ -51,6 +54,7 @@ def init_auth(app):
             client_kwargs={"scope": os.environ.get("OIDC_SCOPE", "openid email profile")},
         )
         return True
+    _oidc_configured = False
     return False
 
 
@@ -73,8 +77,8 @@ def _decode_jwt(token: str) -> Optional[dict]:
 
 
 def get_current_user(request: Request) -> Optional[dict]:
-    """Extract current user from JWT cookie. Returns None if not authenticated."""
-    token = request.cookies.get("session")
+    """Extract current user from JWT cookie or Authorization header."""
+    token = request.cookies.get("session") or request.headers.get("Authorization", "").replace("Bearer ", "")
     if not token:
         return None
     return _decode_jwt(token)

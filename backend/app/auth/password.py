@@ -70,7 +70,7 @@ def set_password(request: SetPasswordRequest, db: Session = Depends(get_db)):
     if len(request.password) < 6:
         raise HTTPException(status_code=400, detail="密码至少6位")
 
-    user = db.query(User).filter(User.id == invite.created_by).first()
+    user = db.query(User).filter(User.id == invite.used_by).first()
     if not user:
         raise HTTPException(status_code=400, detail="邀请用户不存在")
 
@@ -125,6 +125,7 @@ def admin_create_user(
 
     invite = InviteToken(
         created_by=uuid.UUID(admin["sub"]),
+        used_by=user.id,
         token=generate_invite_token(),
         expires_at=datetime.now(timezone.utc) + timedelta(days=7),
     )
@@ -177,6 +178,7 @@ def admin_reset_invite(
 
     invite = InviteToken(
         created_by=uuid.UUID(admin["sub"]),
+        used_by=user.id,
         token=generate_invite_token(),
         expires_at=datetime.now(timezone.utc) + timedelta(days=7),
     )
