@@ -1,0 +1,125 @@
+import json
+
+from langchain_core.messages import AIMessage, ToolMessage
+from openai import OpenAI
+
+from app.agent.state import AgentState
+from app.agent.tools import TOOL_MAP, get_tool_definitions
+from app.config import settings
+
+client = OpenAI(
+    api_key=settings.deepseek_api_key,
+    base_url=settings.deepseek_base_url,
+)
+
+SYSTEM_PROMPT = """You are an enterprise knowledge assistant. Your job is to answer questions based on the company's internal knowledge base.
+
+When answering:
+1. First, use `knowledge_retrieve` to search for relevant information.
+2. If the retrieved information is insufficient, use `web_search` for external info.
+3. Always cite your sources when using internal knowledge.
+4. If you cannot find the answer, be honest about it.
+5. Be concise but thorough.
+
+Format your responses cleanly:
+- Use `###` for subsection headings (not `##`)
+- Group related items under the same section — use tables for structured data
+- Use bullet lists (`-`) for non-structured items
+- Use horizontal rules `---` sparingly, only between major sections
+- Keep the overall layout compact and scannable
+
+When you find conflicting information between different sources:
+- Acknowledge the conflict explicitly (e.g. "这里存在矛盾的说法" or "不同文档的描述不一致")
+- List each conflicting position with its source document
+- Note which document is more recent or authoritative if you can determine it
+- Let the user decide which version to follow"""
+
+
+ROLE_MAP = {
+    "human": "user",
+    "ai": "assistant",
+    "system": "system",
+    "tool": "tool",
+}
+
+
+def call_model(state: AgentState) -> dict:
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    for m in state["messages"]:
+        role = ROLE_MAP.get(m.type, m.type)
+        msg = {"role": role, "content": m.content or ""}
+        if role == "tool" and hasattr(m, "tool_call_id"):
+            msg["tool_call_id"] = m.tool_call_id
+        # Pass tool calls from previous assistant messages
+        if role == "assistant" and hasattr(m, "tool_calls") and m.tool_calls:
+            msg["tool_calls"] = [
+                {
+                    "id": tc["id"],
+                    "type": "function",
+                    "function": {
+                        "name": tc["name"],
+                        "arguments": json.dumps(tc["args"]),
+                    },
+                }
+                for tc in m.tool_calls
+            ]
+        messages.append(msg)
+
+    response = client.chat.completions.create(
+        model=settings.llm_model,
+        messages=messages,
+        tools=get_tool_definitions(),
+        tool_choice="auto",
+    )
+
+    result = response.choices[0].message
+
+    # Convert OpenAI response to LangChain AIMessage
+    tool_calls = []
+    if result.tool_calls:
+        for tc in result.tool_calls:
+            tool_calls.append({
+                "name": tc.function.name,
+                "args": json.loads(tc.function.arguments),
+                "id": tc.id,
+                "type": "tool_call",
+            })
+    ai_message = AIMessage(content=result.content or "", tool_calls=tool_calls)
+
+    updates = {"messages": [ai_message]}
+
+    # Track sources from knowledge retrieval
+    if result.tool_calls:
+        sources = []
+        for tc in result.tool_calls:
+            if tc.function.name == "knowledge_retrieve":
+                args = json.loads(tc.function.arguments)
+                sources.append({"tool": "knowledge_retrieve", "query": args.get("query")})
+        updates["sources"] = sources
+
+    return updates
+
+
+def execute_tools(state: AgentState) -> dict:
+    last_message = state["messages"][-1]
+    tool_messages = []
+
+    for tc in last_message.tool_calls:
+        fn_name = tc.get("name", "")
+        fn_args = tc.get("args", {})
+        fn = TOOL_MAP.get(fn_name)
+        if fn:
+            try:
+                result = fn(**fn_args)
+            except Exception as e:
+                result = f"Error executing {fn_name}: {e}"
+            tool_messages.append(ToolMessage(content=result, tool_call_id=tc["id"]))
+
+    return {"messages": tool_messages}
+
+
+def should_continue(state: AgentState) -> str:
+    last_message = state["messages"][-1]
+    if hasattr(last_message, "tool_calls") and last_message.tool_calls:
+        return "continue"
+    return "end"
