@@ -5,6 +5,7 @@ from app.api.chat import router as chat_router
 from app.api.documents import router as documents_router
 from app.api.drawings import router as drawings_router
 from app.auth.router import router as auth_router, init_auth
+from app.db.drawing_models import init_drawing_db
 from app.db.models import init_db
 from app.db.vector_store import init_vector_store
 
@@ -36,5 +37,4 @@ async def health():
 async def startup():
     init_db()
     init_vector_store()
-    from app.db.drawing_models import init_drawing_db
     init_drawing_db()

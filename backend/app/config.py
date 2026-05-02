@@ -1,7 +1,8 @@
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env")
     database_url: str = "postgresql://postgres:postgres@localhost:5432/knowledge_agent"
     redis_url: str = "redis://localhost:6379/0"
     deepseek_api_key: str = ""
@@ -17,8 +18,6 @@ class Settings(BaseSettings):
     wecom_notify_enabled: bool = True
     platform_url: str = "http://localhost:3000"
 
-    class Config:
-        env_file = ".env"
 
 
 settings = Settings()

@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import Column, DateTime, String, Text, create_engine
 from sqlalchemy.dialects.postgresql import UUID
@@ -19,8 +19,8 @@ class Document(Base):
     filename = Column(String(255), nullable=False)
     source_type = Column(String(50), default="upload")  # upload, confluence, etc.
     status = Column(String(20), default="pending")  # pending, processing, ready, failed
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=datetime.now(timezone.utc), onupdate=datetime.now(timezone.utc))
 
 
 class Chunk(Base):
@@ -30,7 +30,7 @@ class Chunk(Base):
     document_id = Column(UUID(as_uuid=True), nullable=False)
     content = Column(Text, nullable=False)
     meta = Column(Text, default="{}", name="metadata")  # JSON: title, page, path, etc.
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=datetime.now(timezone.utc))
 
 
 class Conversation(Base):
@@ -38,8 +38,8 @@ class Conversation(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     title = Column(String(255), default="New conversation")
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=datetime.now(timezone.utc), onupdate=datetime.now(timezone.utc))
 
 
 class Message(Base):
@@ -50,7 +50,7 @@ class Message(Base):
     role = Column(String(20), nullable=False)  # user, assistant
     content = Column(Text, nullable=False)
     sources = Column(Text, default="[]")  # JSON array of source references
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=datetime.now(timezone.utc))
 
 
 def init_db():
