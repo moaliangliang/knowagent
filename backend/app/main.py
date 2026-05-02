@@ -1,19 +1,26 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text as sa_text
 
 from app.api.chat import router as chat_router
 from app.api.documents import router as documents_router
 from app.api.drawings import router as drawings_router
+from app.auth.password import router as password_auth_router
 from app.auth.router import router as auth_router, init_auth
+from app.config import settings
 from app.db.drawing_models import init_drawing_db
 from app.db.models import init_db
 from app.db.vector_store import init_vector_store
+from app.log import setup_logging
+
+setup_logging()
 
 app = FastAPI(title="Knowledge Agent API")
 
+origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -26,11 +33,21 @@ app.include_router(chat_router, prefix="/api")
 app.include_router(documents_router, prefix="/api")
 app.include_router(drawings_router, prefix="/api")
 app.include_router(auth_router, prefix="/api/auth")
+app.include_router(password_auth_router, prefix="/api/auth")
 
 
 @app.get("/health")
 async def health():
-    return {"status": "ok"}
+    from app.db.models import SessionLocal
+    db_ok = False
+    try:
+        s = SessionLocal()
+        s.execute(sa_text("SELECT 1"))
+        s.close()
+        db_ok = True
+    except Exception:
+        pass
+    return {"status": "ok" if db_ok else "degraded", "database": "connected" if db_ok else "unreachable"}
 
 
 @app.on_event("startup")
