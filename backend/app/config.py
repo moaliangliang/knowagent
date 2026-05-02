@@ -11,6 +11,11 @@ class Settings(BaseSettings):
     upload_dir: str = "uploads"
     max_upload_size_mb: int = 15
     jwt_secret_key: str = "change-me-in-production"
+    wecom_corp_id: str = ""
+    wecom_agent_id: int = 0
+    wecom_corp_secret: str = ""
+    wecom_notify_enabled: bool = True
+    platform_url: str = "http://localhost:3000"
 
     class Config:
         env_file = ".env"
