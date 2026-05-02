@@ -39,21 +39,31 @@ export async function setPassword(token: string, password: string): Promise<{ us
 
 export async function getMe(): Promise<User> {
   const res = await fetch(`${API_BASE}/api/auth/me`, { credentials: "include" });
-  if (!res.ok) throw new Error("Not authenticated");
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error((data as any).detail || "Not authenticated");
+  }
   return res.json();
 }
 
 export async function logout(): Promise<void> {
-  await fetch(`${API_BASE}/api/auth/logout`, {
+  const res = await fetch(`${API_BASE}/api/auth/logout`, {
     method: "POST",
     credentials: "include",
   });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error((data as any).detail || "Logout failed");
+  }
 }
 
 // Admin API
 export async function adminListUsers(): Promise<User[]> {
   const res = await fetch(`${API_BASE}/api/auth/admin/users`, { credentials: "include" });
-  if (!res.ok) throw new Error("Failed to fetch users");
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error((data as any).detail || "Failed to fetch users");
+  }
   return res.json();
 }
 
@@ -78,6 +88,9 @@ export async function adminUpdateUser(id: string, data: { display_name?: string;
     body: JSON.stringify(data),
     credentials: "include",
   });
-  if (!res.ok) throw new Error("Failed to update user");
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error((data as any).detail || "Failed to update user");
+  }
   return res.json();
 }
