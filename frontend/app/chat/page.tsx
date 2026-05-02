@@ -152,6 +152,10 @@ export default function ChatPage() {
       }
     } catch (err) {
       console.error("Chat error:", err);
+      setMessages(prev => [...prev, {
+        role: "assistant",
+        content: `错误: 网络连接失败，请检查后端服务是否运行。`,
+      }]);
     } finally {
       setLoading(false);
     }

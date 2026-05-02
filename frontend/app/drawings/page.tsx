@@ -66,12 +66,13 @@ export default function DrawingsPage() {
   const [bomTree, setBomTree] = useState<BOMItem[]>([]);
   const [loadingBom, setLoadingBom] = useState(false);
   const [uploadResult, setUploadResult] = useState<string | null>(null);
+  const [error, setError] = useState<string>("");
 
   const fetchDrawings = useCallback(async () => {
     try {
       setDrawings(await listDrawings());
     } catch (err) {
-      console.error("Failed to fetch drawings:", err);
+      setError(err instanceof Error ? err.message : "获取图纸列表失败");
     }
   }, []);
 
@@ -87,7 +88,7 @@ export default function DrawingsPage() {
       await uploadDrawing(file);
       await fetchDrawings();
     } catch (err) {
-      console.error("Upload error:", err);
+      setError(err instanceof Error ? err.message : "上传失败");
     } finally {
       setUploading(false);
       e.target.value = "";
@@ -104,7 +105,7 @@ export default function DrawingsPage() {
       );
       await fetchDrawings();
     } catch (err) {
-      console.error("BOM upload error:", err);
+      setError(err instanceof Error ? err.message : "BOM 导入失败");
     } finally {
       e.target.value = "";
     }
@@ -116,7 +117,7 @@ export default function DrawingsPage() {
       setUploadResult(result.message);
       await fetchDrawings();
     } catch (err) {
-      console.error("Scan error:", err);
+      setError(err instanceof Error ? err.message : "扫描失败");
     }
   };
 
@@ -127,7 +128,7 @@ export default function DrawingsPage() {
       const tree = await getBomTree(id);
       setBomTree(tree);
     } catch (err) {
-      console.error("Failed to load BOM tree:", err);
+      setError(err instanceof Error ? err.message : "获取 BOM 失败");
       setBomTree([]);
     } finally {
       setLoadingBom(false);
@@ -144,7 +145,7 @@ export default function DrawingsPage() {
       }
       await fetchDrawings();
     } catch (err) {
-      console.error("Delete error:", err);
+      setError(err instanceof Error ? err.message : "删除失败");
     }
   };
 
@@ -197,6 +198,8 @@ export default function DrawingsPage() {
           </button>
         </div>
       )}
+
+      {error && <p className="text-red-500 text-sm mb-4">{error}</p>}
 
       <div className="mb-4">
         <button

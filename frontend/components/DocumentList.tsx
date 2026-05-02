@@ -21,13 +21,14 @@ export default function DocumentList() {
   const [uploading, setUploading] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [reprocessing, setReprocessing] = useState<string | null>(null);
+  const [error, setError] = useState<string>("");
 
   const fetchDocs = async () => {
     try {
       const data = await listDocuments();
       setDocs(data);
     } catch (err) {
-      console.error("Failed to fetch documents:", err);
+      setError(err instanceof Error ? err.message : "获取文档列表失败");
     }
   };
 
@@ -45,7 +46,7 @@ export default function DocumentList() {
       await uploadDocument(file);
       await fetchDocs();
     } catch (err) {
-      console.error("Upload error:", err);
+      setError(err instanceof Error ? err.message : "上传失败");
     } finally {
       setUploading(false);
       e.target.value = "";
@@ -59,7 +60,7 @@ export default function DocumentList() {
       await deleteDocument(id);
       await fetchDocs();
     } catch (err) {
-      console.error("Delete error:", err);
+      setError(err instanceof Error ? err.message : "删除失败");
     } finally {
       setDeleting(null);
     }
@@ -72,7 +73,7 @@ export default function DocumentList() {
       await reprocessDocument(id);
       await fetchDocs();
     } catch (err) {
-      console.error("Reprocess error:", err);
+      setError(err instanceof Error ? err.message : "重新处理失败");
     } finally {
       setReprocessing(null);
     }
@@ -95,6 +96,8 @@ export default function DocumentList() {
           <p className="mt-1 text-xs text-gray-500">PDF, DOCX, Markdown, TXT, HTML</p>
         </label>
       </div>
+
+      {error && <p className="text-red-500 text-sm mb-4">{error}</p>}
 
       <div className="space-y-2">
         {docs.length === 0 && (

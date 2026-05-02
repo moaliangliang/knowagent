@@ -1,3 +1,5 @@
+import { fetchWithTimeout, extractError } from "./fetch-utils";
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 export interface Drawing {
@@ -42,57 +44,59 @@ export interface BomUploadResult {
 export async function uploadDrawing(file: File) {
   const formData = new FormData();
   formData.append("file", file);
-  const res = await fetch(`${API_BASE}/api/drawings/upload`, {
+  const res = await fetchWithTimeout(`${API_BASE}/api/drawings/upload`, {
     method: "POST",
+    credentials: "include",
     body: formData,
   });
-  if (!res.ok) throw new Error("Upload failed");
+  if (!res.ok) throw new Error(`Upload failed (${res.status})`);
   return res.json();
 }
 
 export async function uploadBom(file: File): Promise<BomUploadResult> {
   const formData = new FormData();
   formData.append("file", file);
-  const res = await fetch(`${API_BASE}/api/drawings/bom/upload`, {
+  const res = await fetchWithTimeout(`${API_BASE}/api/drawings/bom/upload`, {
     method: "POST",
+    credentials: "include",
     body: formData,
   });
-  if (!res.ok) throw new Error("BOM upload failed");
+  if (!res.ok) throw new Error(`BOM upload failed (${res.status})`);
   return res.json();
 }
 
 export async function listDrawings(): Promise<Drawing[]> {
-  const res = await fetch(`${API_BASE}/api/drawings`);
-  if (!res.ok) throw new Error("Failed to fetch drawings");
+  const res = await fetchWithTimeout(`${API_BASE}/api/drawings`, { credentials: "include" });
+  if (!res.ok) throw new Error(await extractError(res));
   return res.json();
 }
 
 export async function getDrawing(id: string): Promise<Drawing> {
-  const res = await fetch(`${API_BASE}/api/drawings/${id}`);
-  if (!res.ok) throw new Error("Drawing not found");
+  const res = await fetchWithTimeout(`${API_BASE}/api/drawings/${id}`, { credentials: "include" });
+  if (!res.ok) throw new Error(await extractError(res));
   return res.json();
 }
 
 export async function getBom(id: string): Promise<BOMItem[]> {
-  const res = await fetch(`${API_BASE}/api/drawings/${id}/bom`);
-  if (!res.ok) throw new Error("Failed to fetch BOM");
+  const res = await fetchWithTimeout(`${API_BASE}/api/drawings/${id}/bom`, { credentials: "include" });
+  if (!res.ok) throw new Error(await extractError(res));
   return res.json();
 }
 
 export async function getBomTree(id: string): Promise<BOMItem[]> {
-  const res = await fetch(`${API_BASE}/api/drawings/${id}/bom/tree`);
-  if (!res.ok) throw new Error("Failed to fetch BOM tree");
+  const res = await fetchWithTimeout(`${API_BASE}/api/drawings/${id}/bom/tree`, { credentials: "include" });
+  if (!res.ok) throw new Error(await extractError(res));
   return res.json();
 }
 
 export async function scanDrawings() {
-  const res = await fetch(`${API_BASE}/api/drawings/scan`, { method: "POST" });
-  if (!res.ok) throw new Error("Scan failed");
+  const res = await fetchWithTimeout(`${API_BASE}/api/drawings/scan`, { method: "POST", credentials: "include" });
+  if (!res.ok) throw new Error(await extractError(res));
   return res.json();
 }
 
 export async function deleteDrawing(id: string) {
-  const res = await fetch(`${API_BASE}/api/drawings/${id}`, { method: "DELETE" });
-  if (!res.ok) throw new Error("Delete failed");
+  const res = await fetchWithTimeout(`${API_BASE}/api/drawings/${id}`, { method: "DELETE", credentials: "include" });
+  if (!res.ok) throw new Error(await extractError(res));
   return res.json();
 }
