@@ -3,6 +3,7 @@ import { useState, useRef, useEffect } from "react";
 import ChatMessage from "@/components/ChatMessage";
 import ChatInput from "@/components/ChatInput";
 import { sendMessage } from "@/lib/api";
+import { useAuth } from "@/lib/context/AuthContext";
 
 interface Message {
   role: "user" | "assistant";
@@ -161,10 +162,19 @@ export default function ChatPage() {
     }
   };
 
+  const { user } = useAuth();
+
   return (
     <div className="flex h-screen flex-col">
       <header className="border-b bg-white px-4 py-3">
-        <h1 className="text-lg font-semibold text-gray-900">Knowledge Agent</h1>
+        <div className="flex items-center justify-between">
+          <h1 className="text-lg font-semibold text-gray-900">Knowledge Agent</h1>
+          {user && (
+            <span className="text-sm text-gray-500">
+              你好，{user.display_name || user.username}
+            </span>
+          )}
+        </div>
       </header>
 
       <div className="flex-1 overflow-y-auto">

@@ -8,6 +8,10 @@ export interface User {
   display_name: string;
   role: string;
   is_active: boolean;
+  group_ids?: string[];
+  org_id: string | null;
+  org_name?: string;
+  org_path?: string;
   created_at: string;
 }
 
@@ -54,7 +58,7 @@ export async function adminListUsers(): Promise<User[]> {
   return res.json();
 }
 
-export async function adminCreateUser(data: { username: string; display_name?: string; role?: string }): Promise<{ user: User; invite_link: string }> {
+export async function adminCreateUser(data: { username: string; display_name?: string; role?: string; org_id?: string }): Promise<{ user: User; invite_link: string }> {
   const res = await fetchWithTimeout(`${API_BASE}/api/auth/admin/users`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -65,7 +69,7 @@ export async function adminCreateUser(data: { username: string; display_name?: s
   return res.json();
 }
 
-export async function adminUpdateUser(id: string, data: { display_name?: string; role?: string; is_active?: boolean }): Promise<User> {
+export async function adminUpdateUser(id: string, data: { display_name?: string; role?: string; is_active?: boolean; org_id?: string }): Promise<User> {
   const res = await fetchWithTimeout(`${API_BASE}/api/auth/admin/users/${id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },

@@ -17,9 +17,10 @@ class VectorRetriever(Retriever):
     def __init__(self):
         self.store = VectorStore()
 
-    def retrieve(self, query: str, k: int = 5) -> list[dict[str, Any]]:
+    def retrieve(self, query: str, k: int = 5,
+                 user_id: str | None = None, user_role: str | None = None) -> list[dict[str, Any]]:
         query_embedding = embed_query(query)
-        return self.store.similarity_search(query_embedding, k=k)
+        return self.store.similarity_search(query_embedding, k=k, user_id=user_id, user_role=user_role)
 
 
 def rewrite_query(question: str, history: list[dict] | None = None) -> str:

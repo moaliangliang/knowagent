@@ -10,6 +10,7 @@ export interface Drawing {
   has_bom: boolean;
   page_count: number;
   status: string;
+  folder_path: string;
   created_at: string;
 }
 
@@ -41,10 +42,11 @@ export interface BomUploadResult {
   }[];
 }
 
-export async function uploadDrawing(file: File) {
+export async function uploadDrawing(file: File, folder = "") {
   const formData = new FormData();
   formData.append("file", file);
-  const res = await fetchWithTimeout(`${API_BASE}/api/drawings/upload`, {
+  const params = folder ? `?folder=${encodeURIComponent(folder)}` : "";
+  const res = await fetchWithTimeout(`${API_BASE}/api/drawings/upload${params}`, {
     method: "POST",
     credentials: "include",
     body: formData,
@@ -99,4 +101,21 @@ export async function deleteDrawing(id: string) {
   const res = await fetchWithTimeout(`${API_BASE}/api/drawings/${id}`, { method: "DELETE", credentials: "include" });
   if (!res.ok) throw new Error(await extractError(res));
   return res.json();
+}
+
+export async function listDrawingFolders(): Promise<string[]> {
+  const res = await fetchWithTimeout(`${API_BASE}/api/drawings/folders`, { credentials: "include" });
+  if (!res.ok) throw new Error(await extractError(res));
+  const data = await res.json();
+  return data.folders;
+}
+
+export async function createDrawingFolder(name: string): Promise<void> {
+  const res = await fetchWithTimeout(`${API_BASE}/api/drawings/folders`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+    credentials: "include",
+  });
+  if (!res.ok) throw new Error(await extractError(res));
 }

@@ -2,15 +2,52 @@
 import { useEffect, useState } from "react";
 import { User, adminListUsers, adminCreateUser, adminUpdateUser } from "@/lib/auth-api";
 import { useAuth } from "@/lib/context/AuthContext";
+import { getOrgTree, type OrgNode } from "@/lib/org-api";
+
+function OrgSelector({
+  nodes,
+  selectedOrgId,
+  onChange,
+  level = 0,
+}: {
+  nodes: OrgNode[];
+  selectedOrgId: string;
+  onChange: (id: string) => void;
+  level?: number;
+}) {
+  return (
+    <>
+      {nodes.map((node) => (
+        <option key={node.id} value={node.id} style={{ paddingLeft: `${level * 12 + 4}px` }}>
+          {"─ ".repeat(level)}{level > 0 ? "" : ""}{node.name}
+        </option>
+      ))}
+      {nodes.some((n) => n.children.length > 0) &&
+        nodes.map((node) =>
+          node.children.length > 0 ? (
+            <OrgSelector
+              key={`child-${node.id}`}
+              nodes={node.children}
+              selectedOrgId={selectedOrgId}
+              onChange={onChange}
+              level={level + 1}
+            />
+          ) : null
+        )}
+    </>
+  );
+}
 
 export default function AdminUsersPage() {
   const { user } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
+  const [orgTree, setOrgTree] = useState<OrgNode[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [newUsername, setNewUsername] = useState("");
   const [newDisplayName, setNewDisplayName] = useState("");
   const [newRole, setNewRole] = useState("user");
+  const [newOrgId, setNewOrgId] = useState("");
   const [inviteLink, setInviteLink] = useState("");
   const [error, setError] = useState("");
 
@@ -26,20 +63,39 @@ export default function AdminUsersPage() {
     }
   };
 
+  const fetchOrgTree = async () => {
+    try {
+      const tree = await getOrgTree();
+      setOrgTree(tree);
+    } catch {
+      // non-critical
+    }
+  };
+
   useEffect(() => {
-    if (user?.role === "admin") fetchUsers();
-    else setLoading(false);
+    if (user?.role === "admin") {
+      fetchUsers();
+      fetchOrgTree();
+    } else {
+      setLoading(false);
+    }
   }, [user]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     try {
-      const result = await adminCreateUser({ username: newUsername, display_name: newDisplayName, role: newRole });
+      const result = await adminCreateUser({
+        username: newUsername,
+        display_name: newDisplayName,
+        role: newRole,
+        org_id: newOrgId || undefined,
+      });
       setInviteLink(result.invite_link);
       setNewUsername("");
       setNewDisplayName("");
       setNewRole("user");
+      setNewOrgId("");
       await fetchUsers();
     } catch (err: any) {
       setError(err.message || "创建失败");
@@ -78,7 +134,7 @@ export default function AdminUsersPage() {
       {showCreate && (
         <form onSubmit={handleCreate} className="bg-white p-4 rounded-lg shadow mb-6">
           <h2 className="font-semibold mb-3">创建新用户</h2>
-          <div className="grid grid-cols-3 gap-3 mb-3">
+          <div className="grid grid-cols-4 gap-3 mb-3">
             <input
               type="text"
               placeholder="用户名"
@@ -101,6 +157,14 @@ export default function AdminUsersPage() {
             >
               <option value="user">用户</option>
               <option value="admin">管理员</option>
+            </select>
+            <select
+              value={newOrgId}
+              onChange={(e) => setNewOrgId(e.target.value)}
+              className="border border-gray-300 rounded px-3 py-2 text-sm"
+            >
+              <option value="">无组织</option>
+              <OrgSelector nodes={orgTree} selectedOrgId={newOrgId} onChange={setNewOrgId} />
             </select>
           </div>
           <button type="submit" className="bg-green-600 text-white px-4 py-2 rounded text-sm hover:bg-green-700">
@@ -128,6 +192,7 @@ export default function AdminUsersPage() {
               <th className="text-left px-4 py-2">用户名</th>
               <th className="text-left px-4 py-2">显示名称</th>
               <th className="text-left px-4 py-2">角色</th>
+              <th className="text-left px-4 py-2">组织</th>
               <th className="text-left px-4 py-2">状态</th>
               <th className="text-left px-4 py-2">创建时间</th>
               <th className="text-left px-4 py-2">操作</th>
@@ -142,6 +207,9 @@ export default function AdminUsersPage() {
                   <span className={`text-xs px-2 py-0.5 rounded ${u.role === "admin" ? "bg-purple-100 text-purple-700" : "bg-gray-100 text-gray-700"}`}>
                     {u.role === "admin" ? "管理员" : "用户"}
                   </span>
+                </td>
+                <td className="px-4 py-2 text-xs text-gray-500">
+                  {u.org_path || u.org_name || "-"}
                 </td>
                 <td className="px-4 py-2">
                   <span className={`text-xs px-2 py-0.5 rounded ${u.is_active ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700"}`}>

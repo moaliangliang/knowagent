@@ -1,6 +1,8 @@
 "use client";
-import { useState, useEffect } from "react";
-import { listDocuments, uploadDocument, deleteDocument, reprocessDocument, type Document } from "@/lib/api";
+import { useState, useEffect, useRef } from "react";
+import { listDocuments, uploadDocument, deleteDocument, reprocessDocument, listDocumentFolders, createDocumentFolder, type Document } from "@/lib/api";
+import { listGroups, type Group } from "@/lib/group-api";
+import { useAuth } from "@/lib/context/AuthContext";
 
 const STATUS_LABEL: Record<string, string> = {
   ready: "已就绪",
@@ -17,11 +19,22 @@ const STATUS_BADGE: Record<string, string> = {
 };
 
 export default function DocumentList() {
+  const { user } = useAuth();
   const [docs, setDocs] = useState<Document[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
   const [uploading, setUploading] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [reprocessing, setReprocessing] = useState<string | null>(null);
-  const [error, setError] = useState<string>("");
+  const [error, setError] = useState("");
+  const [permission, setPermission] = useState("public");
+  const [selectedGroups, setSelectedGroups] = useState<string[]>([]);
+  const [showGroupPicker, setShowGroupPicker] = useState(false);
+  const [folders, setFolders] = useState<string[]>([]);
+  const [selectedFolder, setSelectedFolder] = useState("");
+  const [newFolderName, setNewFolderName] = useState("");
+  const [showNewFolder, setShowNewFolder] = useState(false);
+  const [showFolderPicker, setShowFolderPicker] = useState(false);
+  const folderRef = useRef<HTMLDivElement>(null);
 
   const fetchDocs = async () => {
     try {
@@ -32,10 +45,44 @@ export default function DocumentList() {
     }
   };
 
+  const fetchGroups = async () => {
+    try {
+      const data = await listGroups();
+      setGroups(data);
+    } catch {
+      // not critical
+    }
+  };
+
   useEffect(() => {
     fetchDocs();
     const interval = setInterval(fetchDocs, 3000);
     return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    if (user?.role === "admin") fetchGroups();
+  }, [user]);
+
+  const fetchFolders = async () => {
+    try {
+      setFolders(await listDocumentFolders());
+    } catch { /* not critical */ }
+  };
+
+  useEffect(() => {
+    fetchFolders();
+  }, []);
+
+  const handleClickOutside = (e: MouseEvent) => {
+    if (folderRef.current && !folderRef.current.contains(e.target as Node)) {
+      setShowFolderPicker(false);
+    }
+  };
+
+  useEffect(() => {
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -43,13 +90,32 @@ export default function DocumentList() {
     if (!file) return;
     setUploading(true);
     try {
-      await uploadDocument(file);
+      const groupIds = permission === "group" ? selectedGroups.join(",") : "";
+      await uploadDocument(file, permission, groupIds, selectedFolder);
       await fetchDocs();
+      await fetchFolders();
+      setPermission("public");
+      setSelectedGroups([]);
+      setSelectedFolder("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "上传失败");
     } finally {
       setUploading(false);
       e.target.value = "";
+    }
+  };
+
+  const handleCreateFolder = async () => {
+    const name = newFolderName.trim();
+    if (!name) return;
+    try {
+      await createDocumentFolder(name);
+      setFolders(await listDocumentFolders());
+      setSelectedFolder(name);
+      setNewFolderName("");
+      setShowNewFolder(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "创建文件夹失败");
     }
   };
 
@@ -79,22 +145,135 @@ export default function DocumentList() {
     }
   };
 
+  const toggleGroup = (gid: string) => {
+    setSelectedGroups((prev) =>
+      prev.includes(gid) ? prev.filter((id) => id !== gid) : [...prev, gid]
+    );
+  };
+
   return (
     <div className="space-y-6">
-      <div className="rounded-lg border border-dashed border-gray-300 p-6 text-center">
-        <label className="cursor-pointer">
-          <span className="text-sm font-medium text-blue-600 hover:text-blue-500">
-            {uploading ? "上传中..." : "上传文档"}
-          </span>
-          <input
-            type="file"
-            accept=".pdf,.docx,.md,.txt,.html"
-            onChange={handleUpload}
-            disabled={uploading}
-            className="hidden"
-          />
+      <div className="rounded-lg border border-dashed border-gray-300 p-6">
+        <div className="text-center">
+          <label className="cursor-pointer">
+            <span className="text-sm font-medium text-blue-600 hover:text-blue-500">
+              {uploading ? "上传中..." : "上传文档"}
+            </span>
+            <input
+              type="file"
+              accept=".pdf,.docx,.md,.txt,.html"
+              onChange={handleUpload}
+              disabled={uploading}
+              className="hidden"
+            />
+          </label>
           <p className="mt-1 text-xs text-gray-500">PDF, DOCX, Markdown, TXT, HTML</p>
-        </label>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <div className="relative" ref={folderRef}>
+            <button
+              type="button"
+              onClick={() => setShowFolderPicker(!showFolderPicker)}
+              className="text-xs border border-gray-300 rounded px-2 py-1 hover:bg-gray-50"
+            >
+              {selectedFolder ? `文件夹: ${selectedFolder}` : "选择文件夹"}
+            </button>
+            {showFolderPicker && (
+              <div className="absolute top-7 left-0 z-10 bg-white border border-gray-200 rounded shadow-lg p-2 min-w-[180px]">
+                <button
+                  className="w-full text-left px-2 py-1 text-xs hover:bg-gray-50 rounded"
+                  onClick={() => { setSelectedFolder(""); setShowFolderPicker(false); }}
+                >
+                  根目录
+                </button>
+                {folders.map((f) => (
+                  <button
+                    key={f}
+                    className="w-full text-left px-2 py-1 text-xs hover:bg-gray-50 rounded"
+                    onClick={() => { setSelectedFolder(f); setShowFolderPicker(false); }}
+                  >
+                    📁 {f}
+                  </button>
+                ))}
+                {showNewFolder ? (
+                  <div className="flex gap-1 px-2 py-1">
+                    <input
+                      value={newFolderName}
+                      onChange={(e) => setNewFolderName(e.target.value)}
+                      placeholder="文件夹名称"
+                      className="w-full border border-gray-300 rounded px-1.5 py-0.5 text-xs"
+                      onKeyDown={(e) => e.key === "Enter" && handleCreateFolder()}
+                    />
+                    <button
+                      onClick={handleCreateFolder}
+                      className="text-xs text-blue-600 hover:text-blue-800"
+                    >
+                      确定
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    className="w-full text-left px-2 py-1 text-xs text-blue-600 hover:bg-blue-50 rounded"
+                    onClick={() => setShowNewFolder(true)}
+                  >
+                    + 新建文件夹
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {user?.role === "admin" && (
+            <>
+            <div className="flex items-center gap-2">
+              <label className="text-xs text-gray-500">权限：</label>
+              <select
+                value={permission}
+                onChange={(e) => { setPermission(e.target.value); setShowGroupPicker(false); }}
+                className="border border-gray-300 rounded px-2 py-1 text-xs"
+              >
+                <option value="public">公开</option>
+                <option value="group">指定用户组</option>
+              </select>
+            </div>
+
+            {permission === "group" && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowGroupPicker(!showGroupPicker)}
+                  className="text-xs border border-gray-300 rounded px-2 py-1 hover:bg-gray-50"
+                >
+                  {selectedGroups.length > 0
+                    ? `已选 ${selectedGroups.length} 个用户组`
+                    : "选择用户组"}
+                </button>
+                {showGroupPicker && (
+                  <div className="absolute top-7 left-0 z-10 bg-white border border-gray-200 rounded shadow-lg p-2 min-w-[180px]">
+                    {groups.length === 0 && (
+                      <p className="text-xs text-gray-400 p-2">暂无用户组</p>
+                    )}
+                    {groups.map((g) => (
+                      <label
+                        key={g.id}
+                        className="flex items-center gap-2 px-2 py-1 hover:bg-gray-50 rounded cursor-pointer text-xs"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selectedGroups.includes(g.id)}
+                          onChange={() => toggleGroup(g.id)}
+                        />
+                        {g.name}
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            </>
+          )}
+        </div>
       </div>
 
       {error && <p className="text-red-500 text-sm mb-4">{error}</p>}
@@ -106,8 +285,20 @@ export default function DocumentList() {
         {docs.map((doc) => (
           <div key={doc.id} className="flex items-center justify-between rounded-lg border bg-white px-4 py-3">
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium text-gray-900">{doc.filename}</p>
+              <div className="flex items-center gap-2">
+                <p className="truncate text-sm font-medium text-gray-900">{doc.filename}</p>
+                <span className={`text-xs px-1.5 py-0.5 rounded ${
+                  doc.permission === "group"
+                    ? "bg-orange-100 text-orange-700"
+                    : "bg-green-100 text-green-700"
+                }`}>
+                  {doc.permission === "group" ? "指定用户组" : "公开"}
+                </span>
+              </div>
               <p className="text-xs text-gray-500">{new Date(doc.created_at).toLocaleString()}</p>
+              {doc.folder_path && (
+                <p className="text-xs text-gray-400">📁 {doc.folder_path}</p>
+              )}
             </div>
             <div className="ml-3 flex items-center gap-2">
               <span

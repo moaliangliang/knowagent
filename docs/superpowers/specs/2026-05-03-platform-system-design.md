@@ -12,12 +12,16 @@ User → Next.js UI (SSR, Tailwind, TypeScript)
          │                                └─ execute_tools (knowledge_retrieve, web_search, calculator)
          │                                     └─ VectorRetriever → pgvector
          ├─ /admin      (documents)    ─→ Upload → Subprocess → Extract → Chunk → Embed → Store
+         ├─ /admin/groups              ─→ Group CRUD + membership management
+         ├─ /admin/organizations       ─→ Organization management
          ├─ /drawings   (PDF/BOM)      ─→ Celery worker → Parse title block + BOM → Match drawings
+         │                              └── Windchill sync → XML config → REST API → Auto import
          ├─ /login      (password)     ─→ JWT cookie → AuthContext → Navbar
          └─ /invite     (token)        ─→ Set password → Activate account
 
-Services: postgres:16 (pgvector) + redis:7 + backend (FastAPI, gunicorn) + worker (Celery) + frontend (Next.js)
+Services: postgres:16 (pgvector) + redis:7 + backend (FastAPI, gunicorn) + worker (Celery) + frontend (Next.js) + Windchill (external)
 Auth:     OIDC SSO (Phase 0) + Built-in password login (Phase 1) + WeCom scan (Phase 2, pending)
+PLM:      Windchill REST API sync (XML configured)
 ```
 
 ## Tech Stack
@@ -89,6 +93,56 @@ Upload flow:
 | DELETE | `/api/drawings/{id}` | optional_auth | Delete drawing + BOM items |
 
 BOM tree uses `asyncio.to_thread()` for synchronous DB recursion to avoid blocking.
+
+Additional drawing endpoints:
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | `/api/drawings/folders` | optional_auth | Create drawing folder |
+| GET | `/api/drawings/folders` | optional_auth | List drawing folders |
+| POST | `/api/drawings/bom/upload` | optional_auth | Upload Excel BOM file |
+| POST | `/api/drawings/scan` | optional_auth | Scan uploads dir for unregistered PDFs |
+
+#### `groups.py` — User Group Management (admin only)
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET | `/api/groups` | admin | List all groups |
+| POST | `/api/groups` | admin | Create group |
+| PUT | `/api/groups/{id}` | admin | Update group |
+| DELETE | `/api/groups/{id}` | admin | Delete group |
+| GET | `/api/groups/{id}/members` | admin | List group members |
+| POST | `/api/groups/{id}/members` | admin | Add members to group |
+| DELETE | `/api/groups/{id}/members/{user_id}` | admin | Remove member from group |
+
+Groups control document-level permissions: documents with `permission=group` are only visible to members of the selected groups.
+
+#### `organizations.py` — Organization Management (admin only)
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | `/api/organizations` | admin | Create organization |
+| GET | `/api/organizations` | admin | List organizations |
+| GET | `/api/organizations/{id}` | admin | Get organization details |
+| PUT | `/api/organizations/{id}` | admin | Update organization |
+| DELETE | `/api/organizations/{id}` | admin | Delete organization |
+| POST | `/api/organizations/{id}/members` | admin | Add members |
+
+#### `windchill_sync.py` — Windchill PLM Integration (admin only)
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | `/api/windchill/sync` | admin | Trigger full sync from Windchill |
+| GET | `/api/windchill/config` | admin | View current Windchill config (password masked) |
+| GET | `/api/windchill/status` | admin | Test Windchill server connection |
+
+Windchill sync flow:
+1. Load `windchill_config.xml` (or env override `WINDCHILL_CONFIG_PATH`)
+2. Connect to Windchill REST API (`/servlet/rest/caddocuments`)
+3. Query CAD documents from configured folders
+4. Apply field mapping (XML config: `<field wc="number" platform="drawing_number"/>`)
+5. Create/update `Drawing` records (dedup by `wc_id` / `drawing_number`)
+6. Optionally fetch BOM via `/servlet/rest/parts/{id}/partBOM`
+7. Create `BOMItem` records and link to existing drawings
 
 ---
 
@@ -193,8 +247,23 @@ Graph:
 
 | Table | Key Fields | Purpose |
 |-------|-----------|---------|
-| `drawings` | id, filename, drawing_number, drawing_name, file_path, has_bom, page_count, status | CAD drawings |
+| `drawings` | id, filename, drawing_number, drawing_name, file_path, has_bom, page_count, status, source, version_info, description, wc_id | CAD drawings (source: windchill/local) |
 | `bom_items` | id, drawing_id, child_drawing_id, item_no, part_number, part_name, quantity, material, remark, level | BOM entries |
+
+**New fields on `drawings` (Windchill integration):**
+- `source` — `""` (local upload) or `"windchill"` (synced from PLM)
+- `version_info` — Windchill version string
+- `description` — Drawing description
+- `wc_id` — Windchill internal ID for deduplication
+
+#### Group & Organization models (`models.py`)
+
+| Table | Key Fields | Purpose |
+|-------|-----------|---------|
+| `user_group` | id, name, description | User groups for document permission |
+| `user_group_member` | id, group_id, user_id | Group membership (many-to-many) |
+| `organizations` | id, name, description | Multi-organization support |
+
 
 #### Vector Store (`vector_store.py`) — Separate engine
 
@@ -219,9 +288,10 @@ def get_db():
 
 ```python
 def startup():
-    init_db()          # Create all tables + bootstrap admin
+    init_db()           # Create all tables + bootstrap admin
     init_vector_store() # Enable extension + create table + index
-    init_drawing_db()  # Create drawing tables
+    init_drawing_db()   # Create drawing tables
+    migrate_drawing_db() # Add Windchill columns (source, version_info, description, wc_id)
 ```
 
 ---
@@ -305,6 +375,71 @@ CRITICAL: recursive split must check `end == len(text)` to prevent infinite loop
 
 ---
 
+### `windchill/` — Windchill PLM Integration
+
+| Component | Purpose |
+|-----------|---------|
+| `windchill_config.xml` | XML configuration file (connection, sync, field mapping) |
+| `config.py` | XML config parser using `xml.etree.ElementTree` |
+| `client.py` | Windchill REST API client (httpx, Basic Auth, CAD doc + BOM queries) |
+| `sync.py` | Sync orchestrator: Windchill → platform Drawing + BOMItem tables |
+
+**XML Configuration (`windchill_config.xml`):**
+
+```xml
+<windchill-config>
+  <connection>
+    <url>http://windchill:8080/Windchill</url>
+    <auth type="basic">
+      <username>api_user</username>
+      <password>****</password>
+    </auth>
+    <timeout>30</timeout>
+    <verify-ssl>true</verify-ssl>
+  </connection>
+  <sync>
+    <drawing-folders>
+      <folder>/Default/Engineering/Drawings</folder>
+    </drawing-folders>
+    <bom-view>设计</bom-view>
+    <sync-bom>true</sync-bom>
+    <default-folder>windchill</default-folder>
+  </sync>
+  <mapping>
+    <drawing>
+      <field wc="number" platform="drawing_number"/>
+      <field wc="name" platform="drawing_name"/>
+      <field wc="version" platform="version_info"/>
+    </drawing>
+    <bom>
+      <field wc="partNumber" platform="part_number"/>
+      <field wc="quantity" platform="quantity"/>
+    </bom>
+  </mapping>
+</windchill-config>
+```
+
+**Windchill Client API calls:**
+
+| Call | Endpoint | Purpose |
+|------|----------|---------|
+| Query CAD docs | `GET /servlet/rest/caddocuments?folder=...` | List drawings in folder |
+| Get CAD doc | `GET /servlet/rest/caddocuments/{id}` | Single drawing details |
+| Get part BOM | `GET /servlet/rest/parts/{id}/partBOM` | BOM structure |
+| Health check | `GET /servlet/rest/` | Connection test |
+
+**Sync flow:**
+1. `POST /api/windchill/sync` (admin)
+2. Load XML config → create `WindchillClient`
+3. For each configured folder: query CAD documents
+4. Deduplicate by `wc_id`, map fields per config
+5. Create new `Drawing` records or update existing
+6. If `sync-bom=true` and CAD doc has associated Part: fetch BOM
+7. Create `BOMItem` records, link to child drawings via `match_drawing_number()`
+8. Return sync statistics (created/updated/skipped/errors)
+
+---
+
 ## Frontend Modules
 
 ### Auth Integration
@@ -327,9 +462,11 @@ layout.tsx
 |------|-----------|---------------|-------------|
 | `/` | redirect → `/chat` | — | — |
 | `/chat` | `chat/page.tsx` | require_auth | SSE stream chat |
-| `/admin` | `admin/page.tsx` | require_auth | Document upload + list |
+| `/admin` | `admin/page.tsx` | require_auth | Document upload + list (with folders, permissions) |
 | `/admin/users` | `admin/users/page.tsx` | admin only | User management |
-| `/drawings` | `drawings/page.tsx` | optional_auth | Drawing list + BOM tree |
+| `/admin/groups` | `admin/groups/page.tsx` | admin only | Group CRUD + membership |
+| `/admin/organizations` | `admin/organizations/page.tsx` | admin only | Organization management |
+| `/drawings` | `drawings/page.tsx` | optional_auth | Drawing list + BOM tree + folder management |
 | `/login` | `login/page.tsx` | public | Password login form |
 | `/invite` | `invite/page.tsx` | public | Set password via invite |
 
@@ -340,7 +477,7 @@ layout.tsx
 | `Navbar.tsx` | Top nav with auth-aware rendering |
 | `ChatMessage.tsx` | Message bubble with Markdown + citations |
 | `ChatInput.tsx` | Auto-resize textarea, Enter/Shift+Enter |
-| `DocumentList.tsx` | Document list with upload/delete/reprocess + error display |
+| `DocumentList.tsx` | Document list with upload/delete/reprocess + folders + group permission picker |
 | `MarkdownContent.tsx` | Markdown renderer (react-markdown + remark-gfm) |
 
 ### API Clients
@@ -349,7 +486,9 @@ layout.tsx
 |--------|------|------|----------|
 | `lib/api.ts` | `/api` | cookie | Document CRUD, chat SSE |
 | `lib/auth-api.ts` | `/api/auth` | cookie | Login, set-password, admin users |
-| `lib/drawing-api.ts` | `/api/drawings` | cookie | Drawing CRUD, BOM, scan |
+| `lib/drawing-api.ts` | `/api/drawings` | cookie | Drawing CRUD, BOM, scan, folders |
+| `lib/group-api.ts` | `/api/groups` | cookie | Group CRUD + membership (admin) |
+| `lib/organization-api.ts` | `/api/organizations` | cookie | Organization management (admin) |
 | `lib/fetch-utils.ts` | — | — | `fetchWithTimeout` (30s), `extractError` |
 
 ---
@@ -392,12 +531,12 @@ All services: `restart: unless-stopped`
 
 ## Data Flow
 
-### Document Processing
+### Document Processing (with permissions)
 
 ```
-Upload → POST /api/documents/upload
-  → Save file to uploads/
-  → Create Document(status=pending)
+Upload → POST /api/documents/upload {permission, group_ids, folder}
+  → Save file to uploads/[{folder}/]
+  → Create Document(status=pending, permission, group_ids, folder_path)
   → subprocess.Popen(scripts.process_document)
       → Extract text (PyMuPDF/python-docx/BeautifulSoup)
       → Chunk (markdown headings / recursive split)
@@ -452,3 +591,5 @@ Upload PDF → POST /api/drawings/upload
 | No WebSocket support | SSE only | Chat uses SSE, acceptable for Q&A |
 | No user registration | Admin invite only | Intentional: controlled access |
 | No file attachment in chat | Beyond scope | Chat is text-only |
+| Windchill sync is manual trigger | No auto-schedule yet | POST /api/windchill/sync or crontab |
+| Windchill config change requires restart | Loaded at module level | Set WINDCHILL_CONFIG_PATH env var |

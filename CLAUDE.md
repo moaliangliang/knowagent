@@ -160,6 +160,35 @@ Use `meta = Column(..., name="metadata")` instead of `metadata` as column attrib
 ### Auth: JWT cookie with dev mode bypass
 Auth uses a `session` cookie with JWT. When OIDC is not configured (no env vars), dev mode returns a dummy admin user via `auth/deps.py:_is_dev_mode()`. Password auth (`auth/password.py`) shares the same JWT secret and cookie name as OIDC auth (`auth/router.py`). Admin bootstrap creates default `admin`/`admin123` on first startup. Invite tokens expire after 7 days.
 
+### Document Permission System (group-based access control)
+Documents have a `permission` field: `public` (default) or `group`. Access control:
+
+- **Admin** — bypasses all permission checks, sees all documents (API list + RAG retrieval)
+- **Regular user** — sees only `public` documents AND documents in groups the user belongs to (via `user_group` junction table)
+
+Permission filter is applied at two independent levels:
+1. **`GET /api/documents`** — SQL subquery filters visible documents in the API response
+2. **`VectorStore.similarity_search()`** — same subquery filters RAG vector search by `chunk_vectors.document_id`
+
+**Context flow for RAG filtering:**
+```
+chat.py → AgentState.user_id/user_role → execute_tools() sets _current_user
+  → knowledge_retrieve() passes to VectorRetriever.retrieve()
+    → VectorStore.similarity_search() → SQL subquery filter
+```
+
+Group management API (`api/groups.py`, admin-only):
+- `GET/POST /api/groups` — list/create groups
+- `PUT/DELETE /api/groups/{id}` — update/delete groups
+- `GET/POST /api/groups/{id}/members` — list/add members
+- `DELETE /api/groups/{id}/members/{user_id}` — remove member
+
+### Backend modules reference
+
+| Module | Key Entry Points |
+|---|---|
+| `api/groups.py` | Group CRUD + membership management (admin-only) |
+
 ## Known Issues
 
 ### Large PDFs may still OOM

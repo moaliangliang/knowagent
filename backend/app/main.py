@@ -5,10 +5,13 @@ from sqlalchemy import text as sa_text
 from app.api.chat import router as chat_router
 from app.api.documents import router as documents_router
 from app.api.drawings import router as drawings_router
+from app.api.groups import router as groups_router
+from app.api.organizations import router as organizations_router
+from app.api.windchill_sync import router as windchill_router
 from app.auth.password import router as password_auth_router
 from app.auth.router import router as auth_router, init_auth
 from app.config import settings
-from app.db.drawing_models import init_drawing_db
+from app.db.drawing_models import init_drawing_db, migrate_drawing_db
 from app.db.models import init_db
 from app.db.vector_store import init_vector_store
 from app.log import setup_logging
@@ -32,8 +35,12 @@ init_auth(app)
 app.include_router(chat_router, prefix="/api")
 app.include_router(documents_router, prefix="/api")
 app.include_router(drawings_router, prefix="/api")
-app.include_router(auth_router, prefix="/api/auth")
+app.include_router(groups_router, prefix="/api")
+app.include_router(organizations_router, prefix="/api")
+app.include_router(windchill_router, prefix="/api")
+# password routes must come before OIDC routes so /me returns full user info
 app.include_router(password_auth_router, prefix="/api/auth")
+app.include_router(auth_router, prefix="/api/auth")
 
 
 @app.get("/health")
@@ -55,3 +62,4 @@ async def startup():
     init_db()
     init_vector_store()
     init_drawing_db()
+    migrate_drawing_db()

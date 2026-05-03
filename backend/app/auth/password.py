@@ -6,12 +6,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.auth.deps import require_auth
+from app.auth.deps import require_auth, optional_auth
 from app.auth.utils import (
     hash_password, verify_password, create_jwt, decode_jwt,
     generate_invite_token, serialize_user,
 )
-from app.db.models import User, InviteToken
+from app.db.models import Organization, User, InviteToken, user_group
 from app.db.session import get_db
 from app.config import settings
 
@@ -30,11 +30,24 @@ class AdminCreateUserRequest(BaseModel):
     username: str
     display_name: str = ""
     role: str = "user"
+    org_id: str | None = None
 
 class AdminUpdateUserRequest(BaseModel):
     display_name: str | None = None
     role: str | None = None
     is_active: bool | None = None
+    org_id: str | None = None
+
+
+@router.get("/me")
+def get_current_user(
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_auth),
+):
+    u = db.query(User).filter(User.id == user["sub"]).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    return serialize_user(u)
 
 
 @router.post("/login")
@@ -96,7 +109,40 @@ def admin_list_users(
     if admin.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Admin only")
     users = db.query(User).order_by(User.created_at.desc()).all()
-    return [serialize_user(u) for u in users]
+
+    # Attach group_ids for each user
+    user_group_map = {}
+    if users:
+        rows = db.execute(
+            user_group.select().where(
+                user_group.c.user_id.in_([u.id for u in users])
+            )
+        ).fetchall()
+        for row in rows:
+            user_group_map.setdefault(str(row.user_id), []).append(str(row.group_id))
+
+    result = []
+    for u in users:
+        ud = serialize_user(u)
+        ud["group_ids"] = user_group_map.get(str(u.id), [])
+
+        # Include org path
+        if u.org_id:
+            org = db.query(Organization).filter(Organization.id == u.org_id).first()
+            if org:
+                ud["org_name"] = org.name
+                # Build path to root
+                path_parts = [org.name]
+                parent = org
+                while parent.parent_id:
+                    parent = db.query(Organization).filter(Organization.id == parent.parent_id).first()
+                    if parent:
+                        path_parts.append(parent.name)
+                    else:
+                        break
+                ud["org_path"] = " / ".join(reversed(path_parts))
+        result.append(ud)
+    return result
 
 
 @router.post("/admin/users")
@@ -113,12 +159,17 @@ def admin_create_user(
         raise HTTPException(status_code=409, detail="用户名已存在")
 
     random_pw = generate_invite_token()[:12]
+    org_id = uuid.UUID(req.org_id) if req.org_id else None
+    if req.org_id and not db.query(Organization).filter(Organization.id == org_id).first():
+        raise HTTPException(status_code=404, detail="Organization not found")
+
     user = User(
         username=req.username,
         password_hash=hash_password(random_pw),
         display_name=req.display_name or req.username,
         role=req.role,
         is_active=False,
+        org_id=org_id,
     )
     db.add(user)
     db.flush()
@@ -159,6 +210,14 @@ def admin_update_user(
         user.role = req.role
     if req.is_active is not None:
         user.is_active = req.is_active
+    if req.org_id is not None:
+        if req.org_id == "":
+            user.org_id = None
+        else:
+            org = db.query(Organization).filter(Organization.id == req.org_id).first()
+            if not org:
+                raise HTTPException(status_code=404, detail="Organization not found")
+            user.org_id = uuid.UUID(req.org_id)
     db.commit()
     return serialize_user(user)
 

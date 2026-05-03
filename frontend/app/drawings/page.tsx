@@ -7,6 +7,8 @@ import {
   scanDrawings,
   deleteDrawing,
   getBomTree,
+  listDrawingFolders,
+  createDrawingFolder,
   Drawing,
   BOMItem,
 } from "@/lib/drawing-api";
@@ -67,6 +69,11 @@ export default function DrawingsPage() {
   const [loadingBom, setLoadingBom] = useState(false);
   const [uploadResult, setUploadResult] = useState<string | null>(null);
   const [error, setError] = useState<string>("");
+  const [folders, setFolders] = useState<string[]>([]);
+  const [selectedFolder, setSelectedFolder] = useState("");
+  const [newFolderName, setNewFolderName] = useState("");
+  const [showNewFolder, setShowNewFolder] = useState(false);
+  const [showFolderPicker, setShowFolderPicker] = useState(false);
 
   const fetchDrawings = useCallback(async () => {
     try {
@@ -78,6 +85,7 @@ export default function DrawingsPage() {
 
   useEffect(() => {
     fetchDrawings();
+    listDrawingFolders().then(setFolders).catch(() => {});
   }, [fetchDrawings]);
 
   const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -85,8 +93,9 @@ export default function DrawingsPage() {
     if (!file) return;
     setUploading(true);
     try {
-      await uploadDrawing(file);
+      await uploadDrawing(file, selectedFolder);
       await fetchDrawings();
+      listDrawingFolders().then(setFolders).catch(() => {});
     } catch (err) {
       setError(err instanceof Error ? err.message : "上传失败");
     } finally {
@@ -173,6 +182,78 @@ export default function DrawingsPage() {
             />
             <p className="mt-1 text-xs text-gray-500">自动解析标题栏 + 明细栏</p>
           </label>
+          <div className="mt-3 flex items-center justify-center gap-2">
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowFolderPicker(!showFolderPicker)}
+                className="text-xs border border-gray-300 rounded px-2 py-1 hover:bg-gray-50"
+              >
+                {selectedFolder ? `文件夹: ${selectedFolder}` : "选择文件夹"}
+              </button>
+              {showFolderPicker && (
+                <div className="absolute top-7 left-0 z-10 bg-white border border-gray-200 rounded shadow-lg p-2 min-w-[180px]">
+                  <button
+                    className="w-full text-left px-2 py-1 text-xs hover:bg-gray-50 rounded"
+                    onClick={() => { setSelectedFolder(""); setShowFolderPicker(false); }}
+                  >
+                    根目录
+                  </button>
+                  {folders.map((f) => (
+                    <button
+                      key={f}
+                      className="w-full text-left px-2 py-1 text-xs hover:bg-gray-50 rounded"
+                      onClick={() => { setSelectedFolder(f); setShowFolderPicker(false); }}
+                    >
+                      📁 {f}
+                    </button>
+                  ))}
+                  {showNewFolder ? (
+                    <div className="flex gap-1 px-2 py-1">
+                      <input
+                        value={newFolderName}
+                        onChange={(e) => setNewFolderName(e.target.value)}
+                        placeholder="文件夹名称"
+                        className="w-full border border-gray-300 rounded px-1.5 py-0.5 text-xs"
+                        onKeyDown={async (e) => {
+                          if (e.key === "Enter") {
+                            const name = newFolderName.trim();
+                            if (!name) return;
+                            await createDrawingFolder(name);
+                            setFolders(await listDrawingFolders());
+                            setSelectedFolder(name);
+                            setNewFolderName("");
+                            setShowNewFolder(false);
+                          }
+                        }}
+                      />
+                      <button
+                        onClick={async () => {
+                          const name = newFolderName.trim();
+                          if (!name) return;
+                          await createDrawingFolder(name);
+                          setFolders(await listDrawingFolders());
+                          setSelectedFolder(name);
+                          setNewFolderName("");
+                          setShowNewFolder(false);
+                        }}
+                        className="text-xs text-blue-600 hover:text-blue-800"
+                      >
+                        确定
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      className="w-full text-left px-2 py-1 text-xs text-blue-600 hover:bg-blue-50 rounded"
+                      onClick={() => setShowNewFolder(true)}
+                    >
+                      + 新建文件夹
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
         <div className="rounded-lg border border-dashed border-gray-300 p-6 text-center">
           <label className="cursor-pointer">
@@ -234,6 +315,7 @@ export default function DrawingsPage() {
                   </p>
                   <p className="text-xs text-gray-400">
                     {d.filename} · {d.page_count}页
+                    {d.folder_path && <> · 📁 {d.folder_path}</>}
                   </p>
                 </div>
                 <div className="ml-3 flex items-center gap-2">

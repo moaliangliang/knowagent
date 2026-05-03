@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Windchill 集成配置文件
+
+  修改此文件中的连接参数以连接到您的 Windchill 服务器。
+  可通过 WINDCHILL_CONFIG_PATH 环境变量指定外部配置文件路径。
+-->
+<windchill-config>
+  <!-- ============================================================
+       连接配置
+       Windchill REST Services 连接参数
+       ============================================================ -->
+  <connection>
+    <!-- Windchill 服务器基础 URL（必需） -->
+    <url>http://localhost:8080/Windchill</url>
+
+    <!-- 认证方式: basic 或 session -->
+    <auth type="basic">
+      <!-- 用于 API 集成的 Windchill 用户 -->
+      <username>wc_integrator</username>
+      <password>change_me</password>
+    </auth>
+
+    <!-- 请求超时(秒) -->
+    <timeout>30</timeout>
+
+    <!-- 是否跳过 SSL 证书验证 (测试环境用) -->
+    <verify-ssl>true</verify-ssl>
+  </connection>
+
+  <!-- ============================================================
+       数据同步配置
+       控制从 Windchill 同步哪些数据
+       ============================================================ -->
+  <sync>
+    <!-- 要同步的图纸文件夹路径（Windchill 文件夹路径格式） -->
+    <drawing-folders>
+      <folder>/Default/Engineering/Drawings</folder>
+      <folder>/Default/Engineering/CAD Documents</folder>
+    </drawing-folders>
+
+    <!-- BOM 视图名称（Windchill 中的 BOM 视图） -->
+    <bom-view>设计</bom-view>
+
+    <!-- 是否同步 BOM 明细 -->
+    <sync-bom>true</sync-bom>
+
+    <!-- 是否下载图纸文件（PDF/DWG） -->
+    <sync-files>false</sync-files>
+
+    <!-- 下载文件保存路径（sync-files=true 时有效） -->
+    <download-path>uploads/windchill</download-path>
+
+    <!-- 默认文件夹路径（为同步的图纸设置的 folder_path 值） -->
+    <default-folder>windchill</default-folder>
+  </sync>
+
+  <!-- ============================================================
+       字段映射
+       Windchill 字段 → 平台 Drawing/BOMItem 字段
+       ============================================================ -->
+  <mapping>
+    <!-- 图纸字段映射 -->
+    <drawing>
+      <!-- CAD Document / Part 属性名 → Drawing 表字段 -->
+      <field wc="number"     platform="drawing_number" />
+      <field wc="name"       platform="drawing_name" />
+      <field wc="version"    platform="version_info" />
+      <field wc="description" platform="description" />
+    </drawing>
+
+    <!-- BOM 字段映射 -->
+    <bom>
+      <field wc="partNumber" platform="part_number" />
+      <field wc="partName"   platform="part_name" />
+      <field wc="quantity"   platform="quantity" />
+      <field wc="material"   platform="material" />
+      <field wc="remark"     platform="remark" />
+    </bom>
+  </mapping>
+</windchill-config>

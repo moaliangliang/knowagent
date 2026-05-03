@@ -1,6 +1,7 @@
 services:
   postgres:
     image: pgvector/pgvector:pg16
+    restart: unless-stopped
     environment:
       POSTGRES_DB: knowledge_agent
       POSTGRES_USER: postgres
@@ -17,6 +18,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     ports:
       - "6379:6379"
     healthcheck:
@@ -27,8 +29,15 @@ services:
 
   backend:
     build: ./backend
+    restart: unless-stopped
     ports:
       - "8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     environment:
       DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/knowledge_agent"
       REDIS_URL: "redis://redis:6379/0"
@@ -41,6 +50,11 @@ services:
       HF_ENDPOINT: "https://hf-mirror.com"
       ORT_DISABLE_MEMORY_ARENA: "1"
       OMP_NUM_THREADS: "2"
+      WECOM_CORP_ID: "${WECOM_CORP_ID:-}"
+      WECOM_AGENT_ID: "${WECOM_AGENT_ID:-}"
+      WECOM_CORP_SECRET: "${WECOM_CORP_SECRET:-}"
+      WECOM_NOTIFY_ENABLED: "${WECOM_NOTIFY_ENABLED:-true}"
+      PLATFORM_URL: "${PLATFORM_URL:-http://localhost:3000}"
     volumes:
       - uploads:/app/uploads
       - huggingface_cache:/root/.cache/huggingface
@@ -52,6 +66,7 @@ services:
 
   worker:
     build: ./backend
+    restart: unless-stopped
     command: celery -A app.celery_app worker --loglevel=info --concurrency=1
     environment:
       DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/knowledge_agent"
@@ -65,6 +80,11 @@ services:
       HF_ENDPOINT: "https://hf-mirror.com"
       ORT_DISABLE_MEMORY_ARENA: "1"
       OMP_NUM_THREADS: "2"
+      WECOM_CORP_ID: "${WECOM_CORP_ID:-}"
+      WECOM_AGENT_ID: "${WECOM_AGENT_ID:-}"
+      WECOM_CORP_SECRET: "${WECOM_CORP_SECRET:-}"
+      WECOM_NOTIFY_ENABLED: "${WECOM_NOTIFY_ENABLED:-true}"
+      PLATFORM_URL: "${PLATFORM_URL:-http://localhost:3000}"
     volumes:
       - uploads:/app/uploads
       - huggingface_cache:/root/.cache/huggingface
@@ -76,6 +96,7 @@ services:
 
   frontend:
     build: ./frontend
+    restart: unless-stopped
     ports:
       - "3000:3000"
     environment:

@@ -4,7 +4,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from openai import OpenAI
 
 from app.agent.state import AgentState
-from app.agent.tools import TOOL_MAP, get_tool_definitions
+from app.agent.tools import TOOL_MAP, _current_user, get_tool_definitions
 from app.config import settings
 
 client = OpenAI(
@@ -103,6 +103,10 @@ def call_model(state: AgentState) -> dict:
 def execute_tools(state: AgentState) -> dict:
     last_message = state["messages"][-1]
     tool_messages = []
+
+    # Inject user context for permission-aware retrieval
+    _current_user["user_id"] = state.get("user_id")
+    _current_user["user_role"] = state.get("user_role")
 
     for tc in last_message.tool_calls:
         fn_name = tc.get("name", "")

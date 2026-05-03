@@ -1,17 +1,32 @@
+import logging
+import uuid
+from uuid import UUID as UUIDType
+
 from app.celery_app import celery_app
 from scripts.process_document import process
+from app.log import setup_logging
+
+logger = logging.getLogger(__name__)
+
+setup_logging()
 
 
 @celery_app.task
 def process_document(doc_id: str, file_path: str, filename: str):
     """Celery task for document processing (extract → chunk → embed → store)."""
-    import uuid
-    process(uuid.UUID(doc_id), file_path, filename)
+    logger.info("Processing document id=%s filename=%s", doc_id, filename)
+    try:
+        process(UUIDType(doc_id), file_path, filename)
+        logger.info("Document processed successfully id=%s", doc_id)
+    except Exception:
+        logger.exception("Document processing failed id=%s", doc_id)
+        raise
 
 
 @celery_app.task(bind=True, max_retries=2, default_retry_delay=10)
 def parse_drawing_task(self, doc_id: str, file_path: str, filename: str):
     """Parse a drawing PDF: extract title block + BOM table."""
+    logger.info("Parsing drawing id=%s filename=%s", doc_id, filename)
     import uuid
     from app.db.drawing_models import Drawing, BOMItem
     from app.drawing.parser import parse_drawing_pdf
@@ -22,6 +37,7 @@ def parse_drawing_task(self, doc_id: str, file_path: str, filename: str):
     try:
         dwg = session.query(Drawing).filter(Drawing.id == uuid.UUID(doc_id)).first()
         if not dwg:
+            logger.warning("Drawing not found id=%s", doc_id)
             return
 
         metadata, bom_rows = parse_drawing_pdf(file_path)
@@ -64,7 +80,10 @@ def parse_drawing_task(self, doc_id: str, file_path: str, filename: str):
 
         dwg.status = "parsed"
         session.commit()
+        bom_count = len(bom_rows) if bom_rows else 0
+        logger.info("Drawing parsed id=%s bom_items=%d page_count=%d", doc_id, bom_count, metadata.get("page_count", 0))
     except Exception as exc:
+        logger.exception("Drawing parsing failed id=%s", doc_id)
         try:
             s2 = SessionLocal()
             d = s2.query(Drawing).filter(Drawing.id == uuid.UUID(doc_id)).first()
@@ -81,6 +100,7 @@ def parse_drawing_task(self, doc_id: str, file_path: str, filename: str):
 
 @celery_app.task
 def parse_excel_bom_task(file_content: bytes, filename: str):
+    logger.info("Parsing Excel BOM filename=%s", filename)
     from io import BytesIO
     from app.drawing.excel_parser import parse_excel_bom
     from app.drawing.matcher import match_bom_items_to_drawings
@@ -89,6 +109,7 @@ def parse_excel_bom_task(file_content: bytes, filename: str):
 
     bom_entries = parse_excel_bom(BytesIO(file_content))
     if not bom_entries:
+        logger.warning("No BOM data found in Excel filename=%s", filename)
         return {"total": 0, "matched": 0, "unmatched": 0}
 
     session = SessionLocal()
@@ -98,8 +119,13 @@ def parse_excel_bom_task(file_content: bytes, filename: str):
     finally:
         session.close()
 
+    total = len(matched)
+    matched_count = sum(1 for _, d in matched if d is not None)
+    unmatched_count = sum(1 for _, d in matched if d is None)
+    logger.info("Excel BOM parsed filename=%s total=%d matched=%d unmatched=%d", filename, total, matched_count, unmatched_count)
+
     return {
-        "total": len(matched),
-        "matched": sum(1 for _, d in matched if d is not None),
-        "unmatched": sum(1 for _, d in matched if d is None),
+        "total": total,
+        "matched": matched_count,
+        "unmatched": unmatched_count,
     }

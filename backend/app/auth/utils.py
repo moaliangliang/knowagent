@@ -49,5 +49,6 @@ def serialize_user(user) -> dict:
         "role": user.role,
         "is_active": user.is_active,
         "wecom_userid": user.wecom_userid,
+        "org_id": str(user.org_id) if user.org_id else None,
         "created_at": user.created_at.isoformat() if user.created_at else "",
     }

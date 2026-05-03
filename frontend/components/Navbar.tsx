@@ -21,12 +21,26 @@ export default function Navbar() {
           图纸管理
         </Link>
         {user?.role === "admin" && (
-          <Link
-            href="/admin/users"
-            className="text-sm text-gray-600 hover:text-gray-900"
-          >
-            用户管理
-          </Link>
+          <>
+            <Link
+              href="/admin/users"
+              className="text-sm text-gray-600 hover:text-gray-900"
+            >
+              用户管理
+            </Link>
+            <Link
+              href="/admin/groups"
+              className="text-sm text-gray-600 hover:text-gray-900"
+            >
+              用户组管理
+            </Link>
+            <Link
+              href="/admin/organizations"
+              className="text-sm text-gray-600 hover:text-gray-900"
+            >
+              组织架构
+            </Link>
+          </>
         )}
       </div>
       <div className="flex items-center gap-3">
