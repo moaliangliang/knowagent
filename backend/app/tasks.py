@@ -44,6 +44,7 @@ def parse_drawing_task(self, doc_id: str, file_path: str, filename: str):
 
         dwg.drawing_number = metadata["drawing_number"]
         dwg.drawing_name = metadata["drawing_name"]
+        dwg.material_code = metadata.get("material_code", "")
         dwg.page_count = metadata["page_count"]
         dwg.has_bom = len(bom_rows) > 0
 

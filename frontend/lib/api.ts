@@ -43,8 +43,9 @@ export async function uploadDocument(file: File, permission = "public", groupIds
   return response.json();
 }
 
-export async function listDocuments(): Promise<Document[]> {
-  const response = await fetchWithTimeout(`${API_BASE}/api/documents`, {
+export async function listDocuments(folder = ""): Promise<Document[]> {
+  const params = folder ? `?folder=${encodeURIComponent(folder)}` : "";
+  const response = await fetchWithTimeout(`${API_BASE}/api/documents${params}`, {
     credentials: "include",
   });
   if (!response.ok) throw new Error(await extractError(response));

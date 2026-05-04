@@ -24,6 +24,7 @@ class Drawing(Base):
     version_info = Column(String(100), default="")
     description = Column(String(500), default="")
     wc_id = Column(String(100), default="")  # Windchill 内部 ID，用于关联更新
+    material_code = Column(String(100), default="", nullable=False)
     created_at = Column(DateTime, default=datetime.now(timezone.utc))
     updated_at = Column(DateTime, default=datetime.now(timezone.utc), onupdate=datetime.now(timezone.utc))
 
@@ -61,6 +62,7 @@ def migrate_drawing_db(engine=None):
         ("version_info", "VARCHAR(100) NOT NULL DEFAULT ''"),
         ("description", "VARCHAR(500) NOT NULL DEFAULT ''"),
         ("wc_id", "VARCHAR(100) NOT NULL DEFAULT ''"),
+        ("material_code", "VARCHAR(100) NOT NULL DEFAULT ''"),
     ]
 
     with eng.connect() as conn:

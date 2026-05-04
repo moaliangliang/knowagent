@@ -30,15 +30,16 @@ export default function DocumentList() {
   const [selectedGroups, setSelectedGroups] = useState<string[]>([]);
   const [showGroupPicker, setShowGroupPicker] = useState(false);
   const [folders, setFolders] = useState<string[]>([]);
-  const [selectedFolder, setSelectedFolder] = useState("");
+  const [browseFolder, setBrowseFolder] = useState("");
+  const [uploadFolder, setUploadFolder] = useState("");
   const [newFolderName, setNewFolderName] = useState("");
   const [showNewFolder, setShowNewFolder] = useState(false);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
   const folderRef = useRef<HTMLDivElement>(null);
 
-  const fetchDocs = async () => {
+  const fetchDocs = async (folder = "") => {
     try {
-      const data = await listDocuments();
+      const data = await listDocuments(folder);
       setDocs(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : "获取文档列表失败");
@@ -55,10 +56,10 @@ export default function DocumentList() {
   };
 
   useEffect(() => {
-    fetchDocs();
-    const interval = setInterval(fetchDocs, 3000);
+    fetchDocs(browseFolder);
+    const interval = setInterval(() => fetchDocs(browseFolder), 3000);
     return () => clearInterval(interval);
-  }, []);
+  }, [browseFolder]);
 
   useEffect(() => {
     if (user?.role === "admin") fetchGroups();
@@ -91,12 +92,12 @@ export default function DocumentList() {
     setUploading(true);
     try {
       const groupIds = permission === "group" ? selectedGroups.join(",") : "";
-      await uploadDocument(file, permission, groupIds, selectedFolder);
-      await fetchDocs();
+      await uploadDocument(file, permission, groupIds, uploadFolder);
+      await fetchDocs(browseFolder);
       await fetchFolders();
       setPermission("public");
       setSelectedGroups([]);
-      setSelectedFolder("");
+      setUploadFolder("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "上传失败");
     } finally {
@@ -111,7 +112,7 @@ export default function DocumentList() {
     try {
       await createDocumentFolder(name);
       setFolders(await listDocumentFolders());
-      setSelectedFolder(name);
+      setUploadFolder(name);
       setNewFolderName("");
       setShowNewFolder(false);
     } catch (err) {
@@ -124,7 +125,7 @@ export default function DocumentList() {
     setDeleting(id);
     try {
       await deleteDocument(id);
-      await fetchDocs();
+      await fetchDocs(browseFolder);
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除失败");
     } finally {
@@ -137,7 +138,7 @@ export default function DocumentList() {
     setReprocessing(id);
     try {
       await reprocessDocument(id);
-      await fetchDocs();
+      await fetchDocs(browseFolder);
     } catch (err) {
       setError(err instanceof Error ? err.message : "重新处理失败");
     } finally {
@@ -177,13 +178,13 @@ export default function DocumentList() {
               onClick={() => setShowFolderPicker(!showFolderPicker)}
               className="text-xs border border-gray-300 rounded px-2 py-1 hover:bg-gray-50"
             >
-              {selectedFolder ? `文件夹: ${selectedFolder}` : "选择文件夹"}
+              {uploadFolder ? `文件夹: ${uploadFolder}` : "选择文件夹"}
             </button>
             {showFolderPicker && (
               <div className="absolute top-7 left-0 z-10 bg-white border border-gray-200 rounded shadow-lg p-2 min-w-[180px]">
                 <button
                   className="w-full text-left px-2 py-1 text-xs hover:bg-gray-50 rounded"
-                  onClick={() => { setSelectedFolder(""); setShowFolderPicker(false); }}
+                  onClick={() => { setUploadFolder(""); setShowFolderPicker(false); }}
                 >
                   根目录
                 </button>
@@ -191,7 +192,7 @@ export default function DocumentList() {
                   <button
                     key={f}
                     className="w-full text-left px-2 py-1 text-xs hover:bg-gray-50 rounded"
-                    onClick={() => { setSelectedFolder(f); setShowFolderPicker(false); }}
+                    onClick={() => { setUploadFolder(f); setShowFolderPicker(false); }}
                   >
                     📁 {f}
                   </button>
@@ -277,6 +278,32 @@ export default function DocumentList() {
       </div>
 
       {error && <p className="text-red-500 text-sm mb-4">{error}</p>}
+
+      <div className="mb-4 flex flex-wrap gap-1.5">
+        <button
+          onClick={() => setBrowseFolder("")}
+          className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+            !browseFolder
+              ? "bg-blue-600 text-white"
+              : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+          }`}
+        >
+          全部
+        </button>
+        {folders.map((f) => (
+          <button
+            key={f}
+            onClick={() => setBrowseFolder(f)}
+            className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+              browseFolder === f
+                ? "bg-blue-600 text-white"
+                : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+            }`}
+          >
+            {f}
+          </button>
+        ))}
+      </div>
 
       <div className="space-y-2">
         {docs.length === 0 && (

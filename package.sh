@@ -15,6 +15,7 @@ tar -czf "${OUTPUT}" \
     --exclude=".pytest_cache" \
     --exclude="*.pyc" \
     --exclude=".DS_Store" \
+    --exclude=".venv" \
     --exclude=".env" \
     --exclude="backend/.env" \
     backend/ \

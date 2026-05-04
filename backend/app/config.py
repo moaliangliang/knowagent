@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
-    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_model: str = "jinaai/jina-embeddings-v2-base-zh"
     llm_model: str = "deepseek-chat"
     upload_dir: str = "uploads"
     max_upload_size_mb: int = 15
@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     search_api_key: str = ""  # Azure Bing Search API key for web search
     windchill_config_path: str = ""  # Windchill XML config file path
+    material_code_rules_path: str = "app/drawing/material_code_rules.json"
 
 
 

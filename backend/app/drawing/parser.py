@@ -7,8 +7,55 @@ CAD-exported PDFs have:
 Strategy: use relative coordinates (percentage of page) not absolute positions,
 so it works across A0-A4 page sizes.
 """
-TITLE_BLOCK_KEYWORDS = {"图号", "图样代号", "代号", "图名", "名称", "材料", "比例"}
+import json
+import os
+import re
+
+from app.config import settings
+
+TITLE_BLOCK_KEYWORDS = {"图号", "图样代号", "代号", "图名", "名称", "材料", "比例", "物料编码", "物料代码", "物料号"}
 BOM_HEADER_KEYWORDS = {"序号", "代号", "图号", "零件号", "名称", "数量", "材料", "备注", "单件", "总计"}
+MATERIAL_CODE_KEYWORDS = {"物料编码", "物料代码", "物料号"}
+
+# Cache for loaded rules
+_rules_cache: list[dict] | None = None
+
+
+def load_material_code_rules() -> list[dict]:
+    """Load material code validation rules from config JSON file.
+
+    Returns list of dicts with keys: name, pattern (regex), description.
+    """
+    global _rules_cache
+    if _rules_cache is not None:
+        return _rules_cache
+
+    path = settings.material_code_rules_path
+    if not os.path.isabs(path):
+        path = os.path.join(os.path.dirname(__file__), "..", "..", path)
+
+    try:
+        with open(path, encoding="utf-8") as f:
+            rules = json.load(f)
+        # Validate and compile patterns
+        for rule in rules:
+            re.compile(rule["pattern"])
+        _rules_cache = rules
+        return rules
+    except Exception:
+        return []
+
+
+def match_material_code(text: str, rules: list[dict] | None = None) -> str | None:
+    """Check if text matches any material code rule. Returns the matched text or None."""
+    if not text:
+        return None
+    if rules is None:
+        rules = load_material_code_rules()
+    for rule in rules:
+        if re.match(rule["pattern"], text):
+            return text
+    return None
 
 
 def normalize_words(words, page_rect):
@@ -27,36 +74,68 @@ def normalize_words(words, page_rect):
     return result
 
 
-def detect_title_block(words):
+def detect_title_block(words, rules: list[dict] | None = None):
     """Find title block in lower-right area (x>60%, y>70%).
 
-    Returns dict with drawing_number, drawing_name or None.
+    Extracts:
+      - drawing_number (图号/图样代号/代号)
+      - drawing_name (图名/名称)
+      - material_code (物料编码/物料代码/物料号, validated against rules)
+
+    Returns dict with these keys or None.
     """
     tb_words = [w for w in words if w["x"] > 60 and w["y"] > 70]
     if not tb_words:
         return None
 
-    result = {"drawing_number": "", "drawing_name": ""}
+    if rules is None:
+        rules = load_material_code_rules()
+
+    result = {"drawing_number": "", "drawing_name": "", "material_code": ""}
+
+    # Collect all label-value pairs for fallback scanning
+    all_labels = {}  # label -> value
+
     for i, w in enumerate(tb_words):
         text = w["text"]
         if text in ("图号", "图样代号", "代号"):
-            for j in range(i + 1, min(i + 5, len(tb_words))):
-                neighbor = tb_words[j]
-                if abs(neighbor["y"] - w["y"]) < 5:
-                    result["drawing_number"] = _coalesce_text(
-                        tb_words, j, same_row=w["y"], limit=4
-                    )
-                    break
+            val = _coalesce_text(tb_words, i + 1, same_row=w["y"], limit=4)
+            if val:
+                result["drawing_number"] = val
+                all_labels["图号"] = val
         elif text in ("图名", "名称"):
-            for j in range(i + 1, min(i + 5, len(tb_words))):
-                neighbor = tb_words[j]
-                if abs(neighbor["y"] - w["y"]) < 5:
-                    result["drawing_name"] = _coalesce_text(
-                        tb_words, j, same_row=w["y"], limit=4
-                    )
-                    break
+            val = _coalesce_text(tb_words, i + 1, same_row=w["y"], limit=4)
+            if val:
+                result["drawing_name"] = val
+                all_labels["图名"] = val
+        elif text in MATERIAL_CODE_KEYWORDS:
+            val = _coalesce_text(tb_words, i + 1, same_row=w["y"], limit=4)
+            if val:
+                all_labels[text] = val
+                if not result["material_code"]:
+                    matched = match_material_code(val, rules)
+                    if matched:
+                        result["material_code"] = matched
 
-    return result if result["drawing_number"] or result["drawing_name"] else None
+    # Fallback: scan ALL non-label words in the title block against rules
+    if not result["material_code"] and rules:
+        label_keywords = TITLE_BLOCK_KEYWORDS | MATERIAL_CODE_KEYWORDS
+        candidate_texts = set()
+        for w in tb_words:
+            # Skip standalone labels and already-extracted values
+            if w["text"] in label_keywords:
+                continue
+            if w["text"] == result["drawing_number"] or w["text"] == result["drawing_name"]:
+                continue
+            candidate_texts.add(w["text"])
+
+        for candidate in sorted(candidate_texts, key=len, reverse=True):
+            matched = match_material_code(candidate, rules)
+            if matched:
+                result["material_code"] = matched
+                break
+
+    return result if result["drawing_number"] or result["drawing_name"] or result["material_code"] else None
 
 
 def _coalesce_text(words, start_idx, same_row, limit=4):
@@ -192,10 +271,12 @@ def parse_drawing_pdf(file_path: str, max_pages: int = 2):
     """
     import fitz
 
+    rules = load_material_code_rules()
+
     with fitz.open(file_path) as doc:
         total_pages = doc.page_count
 
-        metadata = {"drawing_number": "", "drawing_name": "", "page_count": total_pages}
+        metadata = {"drawing_number": "", "drawing_name": "", "material_code": "", "page_count": total_pages}
         all_bom_rows = []
         last_page_was_bom = False
 
@@ -209,12 +290,14 @@ def parse_drawing_pdf(file_path: str, max_pages: int = 2):
             if not words:
                 continue
 
-            tb = detect_title_block(words)
+            tb = detect_title_block(words, rules)
             if tb:
                 if tb["drawing_number"]:
                     metadata["drawing_number"] = tb["drawing_number"]
                 if tb["drawing_name"]:
                     metadata["drawing_name"] = tb["drawing_name"]
+                if tb["material_code"]:
+                    metadata["material_code"] = tb["material_code"]
 
             tb_bottom_y = max((w["y"] for w in words if w["x"] > 60 and w["y"] > 70), default=90)
             header = detect_bom_header(words, tb_bottom_y)

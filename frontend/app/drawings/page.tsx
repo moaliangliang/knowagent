@@ -70,31 +70,32 @@ export default function DrawingsPage() {
   const [uploadResult, setUploadResult] = useState<string | null>(null);
   const [error, setError] = useState<string>("");
   const [folders, setFolders] = useState<string[]>([]);
-  const [selectedFolder, setSelectedFolder] = useState("");
+  const [browseFolder, setBrowseFolder] = useState("");
+  const [uploadFolder, setUploadFolder] = useState("");
   const [newFolderName, setNewFolderName] = useState("");
   const [showNewFolder, setShowNewFolder] = useState(false);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
 
-  const fetchDrawings = useCallback(async () => {
+  const fetchDrawings = useCallback(async (folder = "") => {
     try {
-      setDrawings(await listDrawings());
+      setDrawings(await listDrawings(folder));
     } catch (err) {
       setError(err instanceof Error ? err.message : "获取图纸列表失败");
     }
   }, []);
 
   useEffect(() => {
-    fetchDrawings();
+    fetchDrawings(browseFolder);
     listDrawingFolders().then(setFolders).catch(() => {});
-  }, [fetchDrawings]);
+  }, [fetchDrawings, browseFolder]);
 
   const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploading(true);
     try {
-      await uploadDrawing(file, selectedFolder);
-      await fetchDrawings();
+      await uploadDrawing(file, uploadFolder);
+      await fetchDrawings(browseFolder);
       listDrawingFolders().then(setFolders).catch(() => {});
     } catch (err) {
       setError(err instanceof Error ? err.message : "上传失败");
@@ -112,7 +113,7 @@ export default function DrawingsPage() {
       setUploadResult(
         `BOM 导入完成: ${result.total_items} 项, ${result.matched} 项已匹配图纸, ${result.unmatched} 项未匹配`
       );
-      await fetchDrawings();
+      await fetchDrawings(browseFolder);
     } catch (err) {
       setError(err instanceof Error ? err.message : "BOM 导入失败");
     } finally {
@@ -124,7 +125,7 @@ export default function DrawingsPage() {
     try {
       const result = await scanDrawings();
       setUploadResult(result.message);
-      await fetchDrawings();
+      await fetchDrawings(browseFolder);
     } catch (err) {
       setError(err instanceof Error ? err.message : "扫描失败");
     }
@@ -152,7 +153,7 @@ export default function DrawingsPage() {
         setSelectedId(null);
         setBomTree([]);
       }
-      await fetchDrawings();
+      await fetchDrawings(browseFolder);
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除失败");
     }
@@ -189,13 +190,13 @@ export default function DrawingsPage() {
                 onClick={() => setShowFolderPicker(!showFolderPicker)}
                 className="text-xs border border-gray-300 rounded px-2 py-1 hover:bg-gray-50"
               >
-                {selectedFolder ? `文件夹: ${selectedFolder}` : "选择文件夹"}
+                {uploadFolder ? `文件夹: ${uploadFolder}` : "选择文件夹"}
               </button>
               {showFolderPicker && (
                 <div className="absolute top-7 left-0 z-10 bg-white border border-gray-200 rounded shadow-lg p-2 min-w-[180px]">
                   <button
                     className="w-full text-left px-2 py-1 text-xs hover:bg-gray-50 rounded"
-                    onClick={() => { setSelectedFolder(""); setShowFolderPicker(false); }}
+                    onClick={() => { setUploadFolder(""); setShowFolderPicker(false); }}
                   >
                     根目录
                   </button>
@@ -203,7 +204,7 @@ export default function DrawingsPage() {
                     <button
                       key={f}
                       className="w-full text-left px-2 py-1 text-xs hover:bg-gray-50 rounded"
-                      onClick={() => { setSelectedFolder(f); setShowFolderPicker(false); }}
+                      onClick={() => { setUploadFolder(f); setShowFolderPicker(false); }}
                     >
                       📁 {f}
                     </button>
@@ -221,7 +222,7 @@ export default function DrawingsPage() {
                             if (!name) return;
                             await createDrawingFolder(name);
                             setFolders(await listDrawingFolders());
-                            setSelectedFolder(name);
+                            setUploadFolder(name);
                             setNewFolderName("");
                             setShowNewFolder(false);
                           }
@@ -233,7 +234,7 @@ export default function DrawingsPage() {
                           if (!name) return;
                           await createDrawingFolder(name);
                           setFolders(await listDrawingFolders());
-                          setSelectedFolder(name);
+                          setUploadFolder(name);
                           setNewFolderName("");
                           setShowNewFolder(false);
                         }}
@@ -293,7 +294,34 @@ export default function DrawingsPage() {
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div>
-          <h2 className="mb-3 text-lg font-semibold text-gray-800">图纸列表</h2>
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-lg font-semibold text-gray-800">图纸列表</h2>
+          </div>
+          <div className="mb-3 flex flex-wrap gap-1.5">
+            <button
+              onClick={() => setBrowseFolder("")}
+              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                !browseFolder
+                  ? "bg-blue-600 text-white"
+                  : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+              }`}
+            >
+              全部
+            </button>
+            {folders.map((f) => (
+              <button
+                key={f}
+                onClick={() => setBrowseFolder(f)}
+                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                  browseFolder === f
+                    ? "bg-blue-600 text-white"
+                    : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                }`}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
           <div className="space-y-2">
             {drawings.length === 0 && (
               <p className="text-sm text-gray-400">暂无图纸</p>
@@ -313,6 +341,11 @@ export default function DrawingsPage() {
                   <p className="truncate text-xs text-gray-500">
                     {d.drawing_name || "未解析"}
                   </p>
+                  {d.material_code && (
+                    <p className="truncate text-xs font-mono text-purple-600">
+                      物料编码: {d.material_code}
+                    </p>
+                  )}
                   <p className="text-xs text-gray-400">
                     {d.filename} · {d.page_count}页
                     {d.folder_path && <> · 📁 {d.folder_path}</>}

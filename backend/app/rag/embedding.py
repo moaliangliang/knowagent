@@ -5,9 +5,9 @@ from fastembed import TextEmbedding
 
 from app.config import settings
 
-# jina-embeddings-v2-base-zh supports mixed Chinese-English content
-# No query/passage prefixes needed (unlike E5 models)
-MODEL_NAME = "jinaai/jina-embeddings-v2-base-zh"
+# Use the configured embedding model from settings (default: BAAI/bge-small-en-v1.5)
+# bge-small-en-v1.5 is fast and lightweight (~33MB), good for English content
+MODEL_NAME = settings.embedding_model
 
 _model = None
 

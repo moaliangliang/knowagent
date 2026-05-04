@@ -67,10 +67,18 @@ class VectorStore:
         """Search vectors, optionally filtered by user's document permissions."""
         session = SessionLocal()
         try:
-            # Set HNSW runtime parameter: ef_search controls speed/recall tradeoff
-            # Higher = better recall, slower. 100 is a good default for most use cases.
-            session.execute(text("SET hnsw.ef_search = 100"))
-            base_query = session.query(ChunkVector)
+            # Count total vectors to decide search strategy
+            total = session.query(ChunkVector).count()
+            # For tiny datasets (< 500 vectors), brute-force is faster than HNSW
+            if total < 500:
+                session.execute(text("SET LOCAL hnsw.ef_search = 500"))
+            else:
+                session.execute(text("SET LOCAL hnsw.ef_search = 60"))
+
+            base_query = session.query(
+                ChunkVector,
+                ChunkVector.embedding.cosine_distance(query_embedding).label("distance"),
+            )
 
             # Non-admin users: only see public docs + docs in their groups
             if user_role and user_role != "admin" and user_id:
@@ -90,20 +98,50 @@ class VectorStore:
                     )
                 ).params(uid=user_id)
 
-            results = (
+            rows = (
                 base_query
-                .order_by(ChunkVector.embedding.cosine_distance(query_embedding))
+                .order_by("distance")
                 .limit(k)
                 .all()
             )
-            return [
-                {
-                    "id": str(r.id),
-                    "content": r.content,
-                    "metadata": json.loads(r.meta),
-                    "score": 1.0,  # placeholder, compute if needed
-                }
-                for r in results
-            ]
+            results = []
+            for row in rows:
+                chunk_vector, distance = row[0], row[1]
+                score = 1.0 - float(distance) / 2.0
+                results.append({
+                    "id": str(chunk_vector.id),
+                    "document_id": str(chunk_vector.document_id),
+                    "content": chunk_vector.content,
+                    "metadata": json.loads(chunk_vector.meta),
+                    "score": round(score, 4),
+                })
+            return results
+        finally:
+            session.close()
+
+    def count_chunks(self) -> int:
+        """Return total number of chunk vectors."""
+        session = SessionLocal()
+        try:
+            return session.query(ChunkVector).count()
+        finally:
+            session.close()
+
+    def get_all_chunks(self) -> list[dict[str, Any]]:
+        """Return all chunks with id, document_id, content, metadata."""
+        session = SessionLocal()
+        try:
+            rows = session.query(
+                ChunkVector.id,
+                ChunkVector.document_id,
+                ChunkVector.content,
+                ChunkVector.meta,
+            ).all()
+            return [{
+                "id": str(r.id),
+                "document_id": str(r.document_id),
+                "content": r.content,
+                "metadata": json.loads(r.meta),
+            } for r in rows]
         finally:
             session.close()

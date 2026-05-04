@@ -7,6 +7,7 @@ export interface Drawing {
   filename: string;
   drawing_number: string;
   drawing_name: string;
+  material_code: string;
   has_bom: boolean;
   page_count: number;
   status: string;
@@ -67,8 +68,9 @@ export async function uploadBom(file: File): Promise<BomUploadResult> {
   return res.json();
 }
 
-export async function listDrawings(): Promise<Drawing[]> {
-  const res = await fetchWithTimeout(`${API_BASE}/api/drawings`, { credentials: "include" });
+export async function listDrawings(folder = ""): Promise<Drawing[]> {
+  const params = folder ? `?folder=${encodeURIComponent(folder)}` : "";
+  const res = await fetchWithTimeout(`${API_BASE}/api/drawings${params}`, { credentials: "include" });
   if (!res.ok) throw new Error(await extractError(res));
   return res.json();
 }

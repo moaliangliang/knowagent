@@ -15,6 +15,7 @@ from app.db.drawing_models import init_drawing_db, migrate_drawing_db
 from app.db.models import init_db
 from app.db.vector_store import init_vector_store
 from app.log import setup_logging
+from app.rag.embedding import preload_model
 
 setup_logging()
 
@@ -63,3 +64,5 @@ async def startup():
     init_vector_store()
     init_drawing_db()
     migrate_drawing_db()
+    # Preload embedding model so the first search isn't slow
+    preload_model()

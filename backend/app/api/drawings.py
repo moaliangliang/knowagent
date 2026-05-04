@@ -35,6 +35,7 @@ def _drawing_to_dict(d):
         "version_info": d.version_info or "",
         "description": d.description or "",
         "wc_id": d.wc_id or "",
+        "material_code": d.material_code or "",
         "created_at": d.created_at.isoformat() if d.created_at else "",
         "updated_at": d.updated_at.isoformat() if d.updated_at else "",
     }
@@ -113,12 +114,16 @@ async def upload_bom(
 async def list_drawings(
     skip: int = 0,
     limit: int = 50,
+    folder: str = Query("", description="Filter by folder path"),
     _user: dict | None = Depends(optional_auth),
 ):
     session = _get_db()
     try:
+        query = session.query(Drawing)
+        if folder:
+            query = query.filter(Drawing.folder_path == folder)
         dwgs = (
-            session.query(Drawing)
+            query
             .order_by(Drawing.created_at.desc())
             .offset(skip)
             .limit(limit)

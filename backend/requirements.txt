@@ -24,3 +24,5 @@ PyJWT==2.10.1
 itsdangerous==2.2.0
 bcrypt==4.2.1
 redis==5.3.1
+rank_bm25==0.2.2
+jieba==0.42.1

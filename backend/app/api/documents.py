@@ -95,10 +95,13 @@ async def create_document_folder(
 async def list_documents(
     skip: int = 0,
     limit: int = 50,
+    folder: str = Query("", description="Filter by folder path"),
     db: Session = Depends(get_db),
     user: dict = Depends(require_auth),
 ):
     query = db.query(Document)
+    if folder:
+        query = query.filter(Document.folder_path == folder)
 
     # Non-admin: filter by permission
     if user.get("role") != "admin":

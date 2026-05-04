@@ -4,9 +4,9 @@ from typing import Any
 import httpx
 
 from app.config import settings
-from app.rag.retriever import VectorRetriever, rewrite_query
+from app.rag.retriever import HybridRetriever, rewrite_query
 
-retriever = VectorRetriever()
+retriever = HybridRetriever()
 _current_user: dict = {}  # thread-local user context, set before each agent invocation
 
 
