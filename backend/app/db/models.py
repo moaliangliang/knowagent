@@ -2,13 +2,21 @@ import os
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, String, Table, Text, create_engine
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, String, Table, Text, create_engine
 from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 
 from app.config import settings
 
-engine = create_engine(settings.database_url)
+engine = create_engine(
+    settings.database_url,
+    pool_size=30,
+    max_overflow=15,
+    pool_pre_ping=True,
+    pool_recycle=300,
+    pool_timeout=10,
+)
 SessionLocal = sessionmaker(bind=engine)
 Base = declarative_base()
 
@@ -133,14 +141,14 @@ class InviteToken(Base):
 
 
 def _bootstrap_admin():
-    """Create default admin user if no users exist."""
+    """Create default admin user if not exists."""
     session = SessionLocal()
     try:
-        if session.query(User).count() == 0:
-            from app.auth.utils import hash_password
+        from app.auth.utils import hash_password
 
-            username = os.environ.get("ADMIN_USERNAME", "admin")
-            password = os.environ.get("ADMIN_PASSWORD", "admin123")
+        username = os.environ.get("ADMIN_USERNAME", "admin")
+        password = os.environ.get("ADMIN_PASSWORD", "admin123")
+        if not session.query(User).filter(User.username == username).first():
             admin = User(
                 username=username,
                 password_hash=hash_password(password),
@@ -149,10 +157,32 @@ def _bootstrap_admin():
             )
             session.add(admin)
             session.commit()
+    except IntegrityError:
+        session.rollback()
     finally:
         session.close()
 
 
 def init_db():
     Base.metadata.create_all(bind=engine)
+
+    # Create indexes for common query patterns (CONCURRENTLY not available in transaction)
+    from sqlalchemy import text as sa_text
+    indexes = [
+        "CREATE INDEX IF NOT EXISTS idx_messages_conversation_id ON messages(conversation_id)",
+        "CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_chunks_document_id ON chunks(document_id)",
+        "CREATE INDEX IF NOT EXISTS idx_documents_folder_path ON documents(folder_path)",
+        "CREATE INDEX IF NOT EXISTS idx_documents_status ON documents(status)",
+        "CREATE INDEX IF NOT EXISTS idx_documents_filename_folder ON documents(filename, folder_path)",
+        "CREATE INDEX IF NOT EXISTS idx_chunk_vectors_document_id ON chunk_vectors(document_id)",
+    ]
+    with engine.connect() as conn:
+        for idx in indexes:
+            try:
+                conn.execute(sa_text(idx))
+            except Exception:
+                pass  # index may already exist, ignore
+        conn.commit()
+
     _bootstrap_admin()

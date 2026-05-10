@@ -46,6 +46,9 @@ def _ensure_bm25() -> tuple[BM25Okapi, list[dict]]:
         return _bm25_cache[1], _bm25_cache[2]
 
     chunks = store.get_all_chunks()
+    if not chunks:
+        _bm25_cache = (0, None, [])
+        return None, chunks
     tokenized_corpus = [list(jieba.cut(c["content"])) for c in chunks]
     index = BM25Okapi(tokenized_corpus)
     _bm25_cache = (total, index, chunks)
@@ -80,7 +83,7 @@ class HybridRetriever(Retriever):
     def _bm25_search(self, query: str, k: int = 10,
                      user_id: str | None = None, user_role: str | None = None) -> list[dict[str, Any]]:
         index, chunks = _ensure_bm25()
-        if len(chunks) == 0:
+        if index is None or not chunks:
             return []
 
         # Resolve allowed document IDs for non-admin users

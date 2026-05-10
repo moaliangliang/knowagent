@@ -15,7 +15,7 @@ def _get_user_from_request(request: Request) -> dict | None:
         if payload:
             return payload
     if _is_dev_mode():
-        return {"sub": "dev-user", "role": "admin", "name": "Dev User"}
+        return {"sub": "00000000-0000-0000-0000-000000000001", "role": "admin", "name": "Dev User"}
     return None
 
 

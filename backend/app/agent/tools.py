@@ -68,10 +68,66 @@ def calculator(expression: str) -> str:
         return f"Error: {e}"
 
 
+def query_drawing_bom(drawing_number: str) -> str:
+    """Search for a drawing by its drawing number and return its BOM data."""
+    from app.db.drawing_models import Drawing, BOMItem
+    from app.db.models import SessionLocal
+
+    session = SessionLocal()
+    try:
+        drawing = (
+            session.query(Drawing)
+            .filter(Drawing.drawing_number == drawing_number)
+            .order_by(Drawing.created_at.desc())
+            .first()
+        )
+        if not drawing:
+            return f"未找到图号为「{drawing_number}」的图纸。"
+
+        items = (
+            session.query(BOMItem)
+            .filter(BOMItem.drawing_id == drawing.id)
+            .order_by(BOMItem.item_no)
+            .all()
+        )
+
+        if not items:
+            return (
+                f"图纸 {drawing.drawing_number}「{drawing.drawing_name}」"
+                f"（物料编码: {drawing.material_code or '无'}，"
+                f"文件夹: {drawing.folder_path}）\n"
+                f"该图纸没有 BOM 明细。"
+            )
+
+        lines = [
+            f"图纸 {drawing.drawing_number}「{drawing.drawing_name}」BOM 明细表：",
+            f"物料编码: {drawing.material_code or '无'} | 文件夹: {drawing.folder_path}",
+            "",
+            "| 序号 | 代号 | 名称 | 数量 | 材料 | 备注 |",
+            "|------|------|------|------|------|------|",
+        ]
+        for item in items:
+            child_status = (
+                " (有零件图)" if item.child_drawing_id else " (缺图纸)"
+            )
+            lines.append(
+                f"| {item.item_no} | {item.part_number} | {item.part_name} "
+                f"| {item.quantity} | {item.material or '—'} "
+                f"| {item.remark}{child_status if item.remark else child_status.strip()} |"
+            )
+
+        lines.append("")
+        lines.append(f"共 {len(items)} 项明细")
+        return "\n".join(lines)
+    finally:
+        session.close()
+
+
 TOOL_MAP = {
     "knowledge_retrieve": knowledge_retrieve,
     "web_search": web_search,
     "calculator": calculator,
+    "query_drawing_bom": query_drawing_bom,
 }
 
 
@@ -117,6 +173,20 @@ def get_tool_definitions() -> list[dict]:
                         "expression": {"type": "string", "description": "A valid math expression"}
                     },
                     "required": ["expression"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "query_drawing_bom",
+                "description": "按图号查询工程图纸的 BOM 明细表。当用户询问图纸的明细栏、BOM、物料清单时使用此工具。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "drawing_number": {"type": "string", "description": "图号，例如 MZ-1000-00 或 FJ-2000-00"}
+                    },
+                    "required": ["drawing_number"],
                 },
             },
         },

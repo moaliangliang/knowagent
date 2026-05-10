@@ -9,3 +9,4 @@ uploads/
 dist/
 build/
 .worktrees/
+platform-deploy.tar.gz

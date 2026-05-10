@@ -6,6 +6,13 @@ services:
       POSTGRES_DB: knowledge_agent
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
+    command: >
+      postgres
+      -c shared_buffers=1GB
+      -c effective_cache_size=3GB
+      -c work_mem=64MB
+      -c maintenance_work_mem=512MB
+      -c max_connections=100
     ports:
       - "5432:5432"
     volumes:
@@ -15,6 +22,12 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    shm_size: 1g
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+          cpus: "2"
 
   redis:
     image: redis:7-alpine
@@ -26,6 +39,11 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1"
 
   backend:
     build: ./backend
@@ -37,11 +55,12 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
-      start_period: 30s
+      start_period: 60s
     environment:
       DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/knowledge_agent"
       REDIS_URL: "redis://redis:6379/0"
       DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY}"
+      GUNICORN_WORKERS: "${GUNICORN_WORKERS:-4}"
       OIDC_ISSUER: "${OIDC_ISSUER:-}"
       OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
       OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
@@ -54,20 +73,27 @@ services:
       WECOM_AGENT_ID: "${WECOM_AGENT_ID:-}"
       WECOM_CORP_SECRET: "${WECOM_CORP_SECRET:-}"
       WECOM_NOTIFY_ENABLED: "${WECOM_NOTIFY_ENABLED:-true}"
+      WECOM_OAUTH_ENABLED: "${WECOM_OAUTH_ENABLED:-false}"
+      WECOM_OAUTH_CALLBACK_URL: "${WECOM_OAUTH_CALLBACK_URL:-}"
       PLATFORM_URL: "${PLATFORM_URL:-http://localhost:3000}"
     volumes:
       - uploads:/app/uploads
-      - huggingface_cache:/root/.cache/huggingface
+      - huggingface_cache:/tmp/fastembed_cache
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 6G
+          cpus: "4"
 
   worker:
     build: ./backend
     restart: unless-stopped
-    command: celery -A app.celery_app worker --loglevel=info --concurrency=1
+    command: celery -A app.celery_app worker --loglevel=info --concurrency=${CELERY_CONCURRENCY:-2} --prefetch-multiplier=1 -O fair
     environment:
       DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/knowledge_agent"
       REDIS_URL: "redis://redis:6379/0"
@@ -84,25 +110,40 @@ services:
       WECOM_AGENT_ID: "${WECOM_AGENT_ID:-}"
       WECOM_CORP_SECRET: "${WECOM_CORP_SECRET:-}"
       WECOM_NOTIFY_ENABLED: "${WECOM_NOTIFY_ENABLED:-true}"
+      WECOM_OAUTH_ENABLED: "${WECOM_OAUTH_ENABLED:-false}"
+      WECOM_OAUTH_CALLBACK_URL: "${WECOM_OAUTH_CALLBACK_URL:-}"
       PLATFORM_URL: "${PLATFORM_URL:-http://localhost:3000}"
     volumes:
       - uploads:/app/uploads
-      - huggingface_cache:/root/.cache/huggingface
+      - huggingface_cache:/tmp/fastembed_cache
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 6G
+          cpus: "4"
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:-}"
     restart: unless-stopped
     ports:
       - "3000:3000"
     environment:
-      NEXT_PUBLIC_API_URL: "http://localhost:8000"
+      NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:-}"
     depends_on:
       - backend
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1"
 
 volumes:
   pgdata:

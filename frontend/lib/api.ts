@@ -39,7 +39,7 @@ export async function uploadDocument(file: File, permission = "public", groupIds
     credentials: "include",
   });
 
-  if (!response.ok) throw new Error(`Upload failed (${response.status})`);
+  if (!response.ok) throw new Error(await extractError(response));
   return response.json();
 }
 

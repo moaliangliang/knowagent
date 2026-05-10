@@ -47,6 +47,25 @@ class BOMItem(Base):
 def init_drawing_db(engine=None):
     from app.db.models import engine as default_engine
     Base.metadata.create_all(bind=engine or default_engine)
+    _ensure_drawing_indexes(engine or default_engine)
+
+
+def _ensure_drawing_indexes(engine):
+    """Create indexes for drawing/BOM query patterns."""
+    from sqlalchemy import text as sa_text
+    indexes = [
+        "CREATE INDEX IF NOT EXISTS idx_drawings_folder_path ON drawings(folder_path)",
+        "CREATE INDEX IF NOT EXISTS idx_drawings_status ON drawings(status)",
+        "CREATE INDEX IF NOT EXISTS idx_bom_items_drawing_id ON bom_items(drawing_id)",
+        "CREATE INDEX IF NOT EXISTS idx_bom_items_child_drawing_id ON bom_items(child_drawing_id)",
+    ]
+    with engine.connect() as conn:
+        for idx in indexes:
+            try:
+                conn.execute(sa_text(idx))
+            except Exception:
+                pass
+        conn.commit()
 
 
 def migrate_drawing_db(engine=None):

@@ -26,6 +26,17 @@ async def upload_document(
     db: Session = Depends(get_db),
     _user: dict = Depends(require_auth),
 ):
+    # Check for duplicate filename in the same folder
+    existing = db.query(Document).filter(
+        Document.filename == file.filename,
+        Document.folder_path == folder,
+    ).first()
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail=f"文件 '{file.filename}' 已上传",
+        )
+
     content = await file.read()
     if len(content) > MAX_SIZE:
         raise HTTPException(

@@ -3,6 +3,8 @@ import os
 import uuid
 
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Query
+from fastapi.responses import Response
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.auth.deps import optional_auth
@@ -14,6 +16,110 @@ from app.tasks import parse_drawing_task
 router = APIRouter()
 
 MAX_SIZE = settings.max_upload_size_mb * 1024 * 1024
+
+
+class BOMItemGenerate(BaseModel):
+    item_no: int | str = ""
+    part_number: str = ""
+    part_name: str = ""
+    quantity: int | str = ""
+    material: str = ""
+    remark: str = ""
+
+
+class GenerateDrawingRequest(BaseModel):
+    drawing_number: str
+    drawing_name: str
+    material: str = ""
+    scale: str = "1:1"
+    weight: str = ""
+    sheet_total: str = ""
+    sheet_number: str = ""
+    drafter: str = ""
+    reviewer: str = ""
+    date: str = ""
+    review_date: str = ""
+    company_name: str = ""
+    bom_items: list[BOMItemGenerate] = []
+
+
+@router.post("/drawings/generate")
+async def generate_drawing(
+    req: GenerateDrawingRequest,
+    _user: dict | None = Depends(optional_auth),
+):
+    """Generate a PDF engineering drawing with title block and BOM table."""
+    from app.drawing.generator import generate_drawing_pdf
+
+    pdf_bytes = generate_drawing_pdf(
+        drawing_data=req.model_dump(),
+        bom_items=[b.model_dump() for b in req.bom_items],
+    )
+    filename = f"{req.drawing_number or 'drawing'}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/drawings/{drawing_id}/generate-pdf")
+async def generate_drawing_pdf_from_db(
+    drawing_id: str,
+    _user: dict | None = Depends(optional_auth),
+):
+    """Generate a PDF from an existing drawing record and its BOM data."""
+    from app.drawing.generator import generate_drawing_pdf
+
+    session = _get_db()
+    try:
+        d = session.query(Drawing).filter(Drawing.id == drawing_id).first()
+        if not d:
+            raise HTTPException(status_code=404, detail="Drawing not found")
+
+        items = (
+            session.query(BOMItem)
+            .filter(BOMItem.drawing_id == drawing_id)
+            .order_by(BOMItem.item_no)
+            .all()
+        )
+
+        drawing_data = {
+            "drawing_number": d.drawing_number,
+            "drawing_name": d.drawing_name,
+            "material": d.material_code or "",
+            "scale": "1:1",  # not stored in DB, use default
+            "weight": "",
+            "sheet_total": "",
+            "sheet_number": "",
+            "drafter": "",
+            "reviewer": "",
+            "date": "",
+            "review_date": "",
+            "company_name": "",
+        }
+
+        bom_items = [
+            {
+                "item_no": item.item_no,
+                "part_number": item.part_number,
+                "part_name": item.part_name,
+                "quantity": item.quantity,
+                "material": item.material,
+                "remark": item.remark,
+            }
+            for item in items
+        ]
+
+        pdf_bytes = generate_drawing_pdf(drawing_data, bom_items)
+        filename = f"{d.drawing_number or 'drawing'}.pdf"
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    finally:
+        session.close()
 
 
 def _get_db():
@@ -58,6 +164,10 @@ async def upload_drawing(
     file_dir = os.path.join(upload_path, folder) if folder else upload_path
     os.makedirs(file_dir, exist_ok=True)
     file_path = os.path.join(file_dir, file.filename)
+
+    # Save file to disk
+    with open(file_path, "wb") as f:
+        f.write(content)
 
     session = _get_db()
     try:
@@ -295,6 +405,11 @@ async def delete_drawing(
         d = session.query(Drawing).filter(Drawing.id == drawing_id).first()
         if not d:
             raise HTTPException(status_code=404, detail="Drawing not found")
+        # Remove references from parent BOM items
+        session.query(BOMItem).filter(
+            BOMItem.child_drawing_id == drawing_id
+        ).update({"child_drawing_id": None})
+        # Delete BOM items owned by this drawing
         session.query(BOMItem).filter(BOMItem.drawing_id == drawing_id).delete()
         session.delete(d)
         session.commit()

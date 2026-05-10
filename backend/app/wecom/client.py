@@ -1,11 +1,14 @@
 import time
 import logging
+from urllib.parse import quote
 
 import httpx
 
 logger = logging.getLogger(__name__)
 
 WECOM_API_BASE = "https://qyapi.weixin.qq.com/cgi-bin"
+WECOM_OAUTH_BASE = "https://open.weixin.qq.com/connect/oauth2"
+WECOM_QRCONNECT_BASE = "https://open.work.weixin.qq.com/wwopen/sso"
 TOKEN_REFRESH_THRESHOLD = 600
 
 
@@ -48,6 +51,38 @@ class WeComClient:
     def __init__(self, corpid: str, agent_id: int, corpsecret: str):
         self._agent_id = agent_id
         self.token_manager = TokenManager(corpid, corpsecret)
+
+    @staticmethod
+    def get_oauth_url(corpid: str, redirect_uri: str, state: str = "", agentid: int = 0) -> str:
+        """Generate WeCom QR code scan login URL for web browser.
+
+        Uses qrConnect endpoint which shows a QR code for the user to scan
+        with their WeCom mobile app, rather than OAuth2 authorize which
+        requires the WeCom in-app browser.
+        """
+        encoded_uri = quote(redirect_uri, safe="")
+        url = (
+            f"{WECOM_QRCONNECT_BASE}/qrConnect"
+            f"?appid={corpid}"
+            f"&agentid={agentid}"
+            f"&redirect_uri={encoded_uri}"
+            f"&state={state}"
+        )
+        return url
+
+    def get_user_id_by_code(self, code: str) -> dict:
+        """Exchange OAuth code for user info (UserId, DeviceId).
+
+        Returns dict like {"UserId": "...", "DeviceId": "..."}.
+        """
+        token = self.token_manager.get_valid_token()
+        url = f"{WECOM_API_BASE}/user/getuserinfo?access_token={token}&code={code}"
+        with httpx.Client() as client:
+            resp = client.get(url)
+        data = resp.json()
+        if data.get("errcode", 0) != 0:
+            raise WeComAPIError(data["errcode"], data.get("errmsg", "unknown"))
+        return data
 
     def send_textcard_message(
         self,

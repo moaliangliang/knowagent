@@ -9,6 +9,7 @@ import {
   getBomTree,
   listDrawingFolders,
   createDrawingFolder,
+  generateDrawingPdf,
   Drawing,
   BOMItem,
 } from "@/lib/drawing-api";
@@ -75,6 +76,22 @@ export default function DrawingsPage() {
   const [newFolderName, setNewFolderName] = useState("");
   const [showNewFolder, setShowNewFolder] = useState(false);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
+  const [showGenerate, setShowGenerate] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [genForm, setGenForm] = useState({
+    drawing_number: "",
+    drawing_name: "",
+    material: "",
+    scale: "1:1",
+    weight: "",
+    sheet_total: "",
+    sheet_number: "",
+    drafter: "",
+    reviewer: "",
+    date: "",
+    review_date: "",
+    company_name: "",
+  });
 
   const fetchDrawings = useCallback(async (folder = "") => {
     try {
@@ -152,6 +169,16 @@ export default function DrawingsPage() {
       if (selectedId === id) {
         setSelectedId(null);
         setBomTree([]);
+      } else if (selectedId) {
+        // Refresh BOM tree in case the deleted drawing was a child
+        setLoadingBom(true);
+        try {
+          setBomTree(await getBomTree(selectedId));
+        } catch {
+          // ignore refresh error
+        } finally {
+          setLoadingBom(false);
+        }
       }
       await fetchDrawings(browseFolder);
     } catch (err) {
@@ -389,12 +416,104 @@ export default function DrawingsPage() {
           {loadingBom ? (
             <p className="text-sm text-gray-400">加载中...</p>
           ) : selectedId ? (
-            <BomTreeView bomTree={bomTree} />
+            <>
+              <div className="mb-3">
+                <button
+                  onClick={() => {
+                    const d = drawings.find((x) => x.id === selectedId);
+                    if (d) {
+                      setGenForm({
+                        drawing_number: d.drawing_number,
+                        drawing_name: d.drawing_name,
+                        material: d.material_code,
+                        scale: "1:1",
+                        weight: "",
+                        sheet_total: "",
+                        sheet_number: "",
+                        drafter: "",
+                        reviewer: "",
+                        date: "",
+                        review_date: "",
+                        company_name: "",
+                      });
+                      setShowGenerate(true);
+                    }
+                  }}
+                  className="rounded-md bg-blue-600 px-4 py-1.5 text-sm text-white hover:bg-blue-700"
+                >
+                  导出 PDF 工程图
+                </button>
+              </div>
+              <BomTreeView bomTree={bomTree} />
+            </>
           ) : (
             <p className="text-sm text-gray-400">请在左侧选择一张图纸</p>
           )}
         </div>
       </div>
+
+      {/* Generate PDF Modal */}
+      {showGenerate && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl">
+            <h3 className="mb-4 text-lg font-semibold text-gray-900">生成工程图 PDF</h3>
+            <div className="grid grid-cols-2 gap-3">
+              {[
+                { key: "drawing_number", label: "图号", required: true },
+                { key: "drawing_name", label: "图名", required: true },
+                { key: "material", label: "材料" },
+                { key: "scale", label: "比例" },
+                { key: "weight", label: "重量" },
+                { key: "sheet_total", label: "共几张" },
+                { key: "sheet_number", label: "第几张" },
+                { key: "drafter", label: "制图" },
+                { key: "reviewer", label: "审核" },
+                { key: "date", label: "日期" },
+                { key: "review_date", label: "审核日期" },
+                { key: "company_name", label: "企业名称" },
+              ].map(({ key, label, required }) => (
+                <div key={key}>
+                  <label className="block text-xs font-medium text-gray-600 mb-0.5">
+                    {label}
+                    {required && <span className="text-red-500">*</span>}
+                  </label>
+                  <input
+                    value={(genForm as any)[key]}
+                    onChange={(e) => setGenForm({ ...genForm, [key]: e.target.value })}
+                    className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+                    placeholder={label}
+                  />
+                </div>
+              ))}
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                onClick={() => setShowGenerate(false)}
+                className="rounded-md border border-gray-300 px-4 py-1.5 text-sm text-gray-600 hover:bg-gray-50"
+              >
+                取消
+              </button>
+              <button
+                disabled={generating || !genForm.drawing_number || !genForm.drawing_name}
+                onClick={async () => {
+                  setGenerating(true);
+                  try {
+                    await generateDrawingPdf(selectedId!);
+                    setShowGenerate(false);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "生成失败");
+                  } finally {
+                    setGenerating(false);
+                  }
+                }}
+                className="rounded-md bg-blue-600 px-4 py-1.5 text-sm text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                {generating ? "生成中..." : "生成 PDF"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -10,12 +10,12 @@ from app.api.organizations import router as organizations_router
 from app.api.windchill_sync import router as windchill_router
 from app.auth.password import router as password_auth_router
 from app.auth.router import router as auth_router, init_auth
+from app.auth.wecom import router as wecom_router
 from app.config import settings
 from app.db.drawing_models import init_drawing_db, migrate_drawing_db
 from app.db.models import init_db
 from app.db.vector_store import init_vector_store
 from app.log import setup_logging
-from app.rag.embedding import preload_model
 
 setup_logging()
 
@@ -42,6 +42,7 @@ app.include_router(windchill_router, prefix="/api")
 # password routes must come before OIDC routes so /me returns full user info
 app.include_router(password_auth_router, prefix="/api/auth")
 app.include_router(auth_router, prefix="/api/auth")
+app.include_router(wecom_router, prefix="/api/auth/wecom")
 
 
 @app.get("/health")
@@ -64,5 +65,4 @@ async def startup():
     init_vector_store()
     init_drawing_db()
     migrate_drawing_db()
-    # Preload embedding model so the first search isn't slow
-    preload_model()
+    # Embedding model is lazy-loaded on first search to avoid OOM with multiple workers

@@ -44,6 +44,15 @@ def get_current_user(
     db: Session = Depends(get_db),
     user: dict = Depends(require_auth),
 ):
+    # Dev mode: return synthetic admin user
+    if user.get("sub") == "00000000-0000-0000-0000-000000000001":
+        return {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "username": "admin",
+            "display_name": "Dev Admin",
+            "role": "admin",
+            "is_active": True,
+        }
     u = db.query(User).filter(User.id == user["sub"]).first()
     if not u:
         raise HTTPException(status_code=404, detail="User not found")
@@ -65,6 +74,7 @@ def login(request: LoginRequest, db: Session = Depends(get_db)):
         value=token,
         httponly=True,
         samesite="lax",
+        domain=".knowagent.com.cn",
         max_age=24 * 3600,
     )
     return resp
@@ -96,7 +106,7 @@ def set_password(request: SetPasswordRequest, db: Session = Depends(get_db)):
     token = create_jwt(str(user.id), user.role, user.display_name or user.username)
     resp = JSONResponse(content={"user": serialize_user(user), "token": token})
     resp.set_cookie(
-        key="session", value=token, httponly=True, samesite="lax", max_age=24 * 3600,
+        key="session", value=token, httponly=True, samesite="lax", domain=".knowagent.com.cn", max_age=24 * 3600,
     )
     return resp
 
