@@ -1,0 +1,3 @@
+# mac_agent/requirements.txt
+websockets>=12.0
+psutil>=5.9.0

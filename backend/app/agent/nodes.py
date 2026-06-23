@@ -12,28 +12,25 @@ client = OpenAI(
     base_url=settings.deepseek_base_url,
 )
 
-SYSTEM_PROMPT = """You are an enterprise knowledge assistant. Your job is to answer questions based on the company's internal knowledge base.
+LANGUAGE_MAP = {
+    "zh": "中文",
+    "en": "English",
+}
 
-When answering:
-1. First, use `knowledge_retrieve` to search for relevant information.
-2. If the user asks about a specific drawing's BOM (明细表/物料清单), use `query_drawing_bom` with the exact drawing number.
-3. If the retrieved information is insufficient, use `web_search` for external info.
-4. Always cite your sources when using internal knowledge.
-5. If you cannot find the answer, be honest about it.
-6. Be concise but thorough.
+SYSTEM_PROMPT = """You are an enterprise knowledge/Q&A/execution assistant.
+RULE 1 - LANGUAGE: Reply in the SAME LANGUAGE as user's message.
+RULE 2 - TOOLS FIRST: Always use available tools before guessing. Tools include mail_read(读邮件), windchill_oracle_sql(执行SQL), windchill_query_*(查询), desktop_agent_command(Mac操作) and 50+ others.
+RULE 3 - FOCUS: Answer ONLY the latest question. Never mix topics.
+CRITICAL - MUSIC TOOL REQUIRED: When user asks about music/songs (搜索歌曲, 播放音乐, 听歌, 找歌, 搜歌手, etc.), you MUST call the tool desktop_agent_command with command=music_search_online. NEVER answer music questions from your own training data - always use the tool to search Apple Music instead!
 
-Format your responses cleanly:
-- Use `###` for subsection headings (not `##`)
-- Group related items under the same section — use tables for structured data
-- Use bullet lists (`-`) for non-structured items
-- Use horizontal rules `---` sparingly, only between major sections
-- Keep the overall layout compact and scannable
+Work modes:
+- Q&A: Answer concisely from knowledge base with source citations
+- Operation guide: Search SOP first → present steps → ask user to confirm
+- Windchill execute: Search SOP → confirm steps → only execute when user says "执行"
+- Oracle/SSH ops: Use the appropriate tool directly
 
-When you find conflicting information between different sources:
-- Acknowledge the conflict explicitly (e.g. "这里存在矛盾的说法" or "不同文档的描述不一致")
-- List each conflicting position with its source document
-- Note which document is more recent or authoritative if you can determine it
-- Let the user decide which version to follow"""
+Format: Use ### for headings. Tables for structured data. Bullet lists items.
+When citing PTC support information, include the case/article number (e.g. CS48520, SPR 15061941) after the reference."""
 
 
 ROLE_MAP = {
