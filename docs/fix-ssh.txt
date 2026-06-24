@@ -1,0 +1,27 @@
+在 Windows 服务器的 PowerShell 中按顺序执行以下命令：
+
+----- 复制以下内容到 PowerShell 一次执行 -----
+
+# 第 1 步：重新生成 SSH 配置
+@"
+Port 2222
+PermitRootLogin no
+PubkeyAuthentication yes
+PasswordAuthentication yes
+Match Group administrators
+       AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys
+"@ | Out-File -FilePath "C:\ProgramData\ssh\sshd_config" -Encoding ASCII
+
+# 第 2 步：重启 SSH
+Restart-Service sshd
+
+# 第 3 步：启动 Tomcat（Windchill）
+net start Tomcat8
+
+# 第 4 步：检查状态
+Write-Host "=== SSH 状态 ==="
+Get-Service sshd
+netstat -an | findstr ":2222"
+Write-Host ""
+Write-Host "=== Tomcat 状态 ==="
+netstat -an | findstr ":7380"
