@@ -31,15 +31,16 @@ export default function DocumentList() {
   const [showGroupPicker, setShowGroupPicker] = useState(false);
   const [folders, setFolders] = useState<string[]>([]);
   const [browseFolder, setBrowseFolder] = useState("");
+  const [searchTerm, setSearchTerm] = useState("");
   const [uploadFolder, setUploadFolder] = useState("");
   const [newFolderName, setNewFolderName] = useState("");
   const [showNewFolder, setShowNewFolder] = useState(false);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
   const folderRef = useRef<HTMLDivElement>(null);
 
-  const fetchDocs = async (folder = "") => {
+  const fetchDocs = async (folder = "", search = "") => {
     try {
-      const data = await listDocuments(folder);
+      const data = await listDocuments(folder, search);
       setDocs(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : "获取文档列表失败");
@@ -56,10 +57,10 @@ export default function DocumentList() {
   };
 
   useEffect(() => {
-    fetchDocs(browseFolder);
-    const interval = setInterval(() => fetchDocs(browseFolder), 3000);
+    fetchDocs(browseFolder, searchTerm);
+    const interval = setInterval(() => fetchDocs(browseFolder, searchTerm), 3000);
     return () => clearInterval(interval);
-  }, [browseFolder]);
+  }, [browseFolder, searchTerm]);
 
   useEffect(() => {
     if (user?.role === "admin") fetchGroups();
@@ -303,6 +304,16 @@ export default function DocumentList() {
             {f}
           </button>
         ))}
+      </div>
+      {/* 搜索框 — 模糊匹配文档文件名 */}
+      <div className="mb-3">
+        <input
+          type="text"
+          placeholder="🔍 搜索文档文件名..."
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-400 focus:outline-none"
+        />
       </div>
 
       <div className="space-y-2">

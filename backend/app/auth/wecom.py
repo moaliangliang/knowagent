@@ -116,7 +116,7 @@ async def wecom_callback(
         value=token,
         httponly=True,
         samesite="lax",
-        domain=".knowagent.com.cn",
+        domain=settings.cookie_domain or None,
         max_age=24 * 3600,
     )
     return resp

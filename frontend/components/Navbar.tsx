@@ -8,8 +8,8 @@ export default function Navbar() {
   return (
     <nav className="bg-white border-b border-gray-200 px-4 py-2 flex items-center justify-between">
       <div className="flex items-center gap-6">
-        <Link href="/chat" className="font-semibold text-lg text-blue-600">
-          Knowledge Agent
+        <Link href="/" className="flex items-center gap-2">
+          <img src="/logo.svg" alt="知行" className="h-7" />
         </Link>
         <Link href="/chat" className="text-sm text-gray-600 hover:text-gray-900">
           聊天
@@ -39,6 +39,12 @@ export default function Navbar() {
               className="text-sm text-gray-600 hover:text-gray-900"
             >
               组织架构
+            </Link>
+            <Link
+              href="/admin/analytics"
+              className="text-sm text-gray-600 hover:text-gray-900"
+            >
+              分析看板
             </Link>
           </>
         )}

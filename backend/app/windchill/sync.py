@@ -1,26 +1,21 @@
 """Windchill → Platform 数据同步编排器。
 
 从 Windchill 读取图纸和 BOM 数据，写入平台数据库。
+使用 WRS OData API 查询数据。
 支持增量同步（基于 wc_id 去重）。
 """
 
 import logging
-import os
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
 from app.db.drawing_models import Drawing, BOMItem
 from app.db.models import SessionLocal
-from app.windchill.client import WindchillClient
+from app.windchill.client import WindchillODataClient, create_client_from_settings
 from app.windchill.config import WindchillConfig, load_config
 
 logger = logging.getLogger(__name__)
-
-# 从 Windchill 响应中提取字段值的键名
-WC_FIELD_KEY = "fields"
-WC_ID_KEY = "id"
-WC_TYPE_KEY = "type"
 
 
 class WindchillSyncResult:
@@ -50,27 +45,23 @@ class WindchillSyncResult:
 def sync_from_windchill(
     config: Optional[WindchillConfig] = None,
 ) -> WindchillSyncResult:
-    """执行一次完整的 Windchill 同步。
+    """执行一次完整的 Windchill 同步（使用 OData API）。
 
     Args:
-        config: Windchill 配置。为 None 时自动从 XML 加载。
+        config: Windchill 配置。为 None 时自动从 settings 加载。
 
     Returns:
         同步结果统计。
     """
-    cfg = config or load_config()
-    if not cfg.connection.url:
-        logger.warning("Windchill URL not configured, skipping sync")
-        result = WindchillSyncResult()
-        result.errors = 1
-        result.error_messages.append("Windchill URL not configured")
-        return result
-
     result = WindchillSyncResult()
-    client = WindchillClient(cfg)
+    client = create_client_from_settings()
 
     try:
-        _sync_drawings(client, cfg, result)
+        _sync_drawings(client, config, result)
+    except Exception as e:
+        logger.exception("Sync failed")
+        result.errors += 1
+        result.error_messages.append(str(e))
     finally:
         client.close()
 
@@ -78,8 +69,8 @@ def sync_from_windchill(
 
 
 def _sync_drawings(
-    client: WindchillClient,
-    config: WindchillConfig,
+    client: WindchillODataClient,
+    config: Optional[WindchillConfig],
     result: WindchillSyncResult,
 ):
     """从 Windchill 同步图纸到平台数据库。"""
@@ -93,12 +84,10 @@ def _sync_drawings(
         all_wc_items: list[dict] = []
 
         # 逐个文件夹查询
-        for folder in config.sync.drawing_folders:
+        folders = config.sync.drawing_folders if config and config.sync else ["/Default"]
+        for folder in folders:
             try:
-                items = client.query_by_folder(
-                    resource="caddocuments",
-                    folder=folder,
-                )
+                items = client.query_cad_documents(folder=folder)
                 logger.info("Windchill folder '%s' returned %d items", folder, len(items))
                 all_wc_items.extend(items)
             except Exception as e:
@@ -106,11 +95,11 @@ def _sync_drawings(
                 result.error_messages.append(f"Folder '{folder}': {e}")
                 result.errors += 1
 
-        # 去重（同一个 Windchill 对象可能出现在多个文件夹查询结果中）
+        # 去重
         seen_ids = set()
         unique_items = []
         for item in all_wc_items:
-            item_id = _get_wc_id(item)
+            item_id = str(item.get("ID", ""))
             if item_id and item_id not in seen_ids:
                 seen_ids.add(item_id)
                 unique_items.append(item)
@@ -121,7 +110,7 @@ def _sync_drawings(
             try:
                 _sync_one_drawing(session, client, config, item, existing_map, result)
             except Exception as e:
-                wc_id = _get_wc_id(item) or "unknown"
+                wc_id = item.get("ID", "unknown")
                 logger.exception("Failed to sync Windchill item %s", wc_id)
                 result.errors += 1
                 result.error_messages.append(f"Item {wc_id}: {e}")
@@ -138,23 +127,18 @@ def _sync_drawings(
 
 def _sync_one_drawing(
     session,
-    client: WindchillClient,
-    config: WindchillConfig,
+    client: WindchillODataClient,
+    config: Optional[WindchillConfig],
     wc_item: dict,
     existing_map: dict[str, Drawing],
     result: WindchillSyncResult,
 ):
-    """同步单个 Windchill 条目到 Drawing 记录。"""
-    wc_id = _get_wc_id(wc_item)
-    fields = wc_item.get(WC_FIELD_KEY, {})
+    """同步单个 Windchill CAD Document 到 Drawing 记录。"""
+    wc_id = wc_item.get("ID", "")
 
-    # 提取图号和图名（必需字段）
-    drawing_number = _map_field(fields, config.mapping.drawing_fields, "number", "drawing_number")
-    if not drawing_number:
-        drawing_number = fields.get("number", "")
-    drawing_name = _map_field(fields, config.mapping.drawing_fields, "name", "drawing_name")
-    if not drawing_name:
-        drawing_name = fields.get("name", "")
+    # OData 响应中字段在顶层
+    drawing_number = wc_item.get("Number", "") or wc_item.get("Name", "")
+    drawing_name = wc_item.get("Name", "") or wc_item.get("Title", "")
 
     if not drawing_number and not drawing_name:
         logger.debug("Skipping Windchill item without number/name: %s", wc_id)
@@ -168,17 +152,15 @@ def _sync_one_drawing(
             Drawing.drawing_number == drawing_number
         ).first()
 
-    fields_to_update = _build_drawing_fields(fields, config, wc_id)
+    fields_to_update = _build_drawing_fields(wc_item, wc_id)
 
     if existing:
-        # 更新已有记录
         for key, value in fields_to_update.items():
             setattr(existing, key, value)
         existing.updated_at = datetime.now(timezone.utc)
         result.updated += 1
         drawing = existing
     else:
-        # 创建新记录
         drawing = Drawing(
             id=uuid.uuid4(),
             **fields_to_update,
@@ -191,54 +173,41 @@ def _sync_one_drawing(
 
     session.flush()
 
-    # 同步 BOM（如果配置启用且有 CAD Document 对应的 Part）
-    if config.sync.sync_bom:
+    # 同步 BOM
+    if config and config.sync and config.sync.sync_bom:
         _sync_bom(session, client, config, drawing, wc_item, result)
 
 
-def _build_drawing_fields(
-    fields: dict,
-    config: WindchillConfig,
-    wc_id: str,
-) -> dict:
-    """将 Windchill 字段映射为 Drawing 模型字段。"""
-    data = {
+def _build_drawing_fields(wc_item: dict, wc_id: str) -> dict:
+    """将 Windchill OData 字段映射为 Drawing 模型字段。"""
+    data: dict = {
         "source": "windchill",
         "wc_id": wc_id,
-        "folder_path": config.sync.default_folder,
+        "drawing_number": wc_item.get("Number", "") or wc_item.get("Name", ""),
+        "drawing_name": wc_item.get("Name", "") or wc_item.get("Title", ""),
+        "description": wc_item.get("Description", "") or wc_item.get("Title", ""),
+        "version_info": wc_item.get("Version", ""),
+        "folder_path": wc_item.get("FolderLocation", "windchill"),
     }
-
-    # 应用字段映射
-    for m in config.mapping.drawing_fields:
-        wc_val = _get_wc_field_value(fields, m.wc)
-        if wc_val:
-            data[m.platform] = wc_val
-
-    # 如果映射未覆盖，从常见字段名自动提取
-    if "drawing_number" not in data or not data.get("drawing_number"):
-        data["drawing_number"] = fields.get("number", "")
-    if "drawing_name" not in data or not data.get("drawing_name"):
-        data["drawing_name"] = fields.get("name", "")
-
     return data
 
 
 def _sync_bom(
     session,
-    client: WindchillClient,
+    client: WindchillODataClient,
     config: WindchillConfig,
     drawing: Drawing,
     wc_item: dict,
     result: WindchillSyncResult,
 ):
     """同步 BOM 数据。"""
-    # 获取 CAD Document 关联的 Part ID
-    associated_part_id = _find_associated_part_id(wc_item)
-    if not associated_part_id:
+    # 通过物料编号查询 BOM
+    part_number = wc_item.get("Number", "")
+    if not part_number:
         return
 
     try:
-        bom_items = client.get_part_bom(associated_part_id, bom_view=config.sync.bom_view)
+        bom_items = client.get_part_bom(part_number, bom_view=config.sync.bom_view)
     except Exception as e:
         logger.debug("BOM fetch skipped for %s: %s", drawing.drawing_number, e)
         return
@@ -249,35 +218,22 @@ def _sync_bom(
     # 删除旧的 BOM 条目
     session.query(BOMItem).filter(BOMItem.drawing_id == drawing.id).delete()
 
-    # 查询已存在的子图纸 for child_drawing_id matching
+    # 查询已存在的子图纸
     existing_drawings = list(session.query(Drawing).all())
 
     for i, bom_entry in enumerate(bom_items):
-        fields = bom_entry.get(WC_FIELD_KEY, {})
+        # OData BOM 条目字段
+        part_number = bom_entry.get("PartNumber", "") or bom_entry.get("Number", "")
+        part_name = bom_entry.get("PartName", "") or bom_entry.get("Name", "")
 
-        part_number = _map_field(fields, config.mapping.bom_fields, "partNumber", "part_number")
-        if not part_number:
-            part_number = fields.get("partNumber", "")
-
-        part_name = _map_field(fields, config.mapping.bom_fields, "partName", "part_name")
-        if not part_name:
-            part_name = fields.get("partName", "")
-
-        qty_str = _map_field(fields, config.mapping.bom_fields, "quantity", "quantity")
-        if not qty_str:
-            qty_str = fields.get("quantity", "1")
+        qty_str = str(bom_entry.get("Quantity", "1") or "1")
         try:
             quantity = int(float(qty_str))
         except (ValueError, TypeError):
             quantity = 1
 
-        material = _map_field(fields, config.mapping.bom_fields, "material", "material")
-        if not material:
-            material = fields.get("material", "")
-
-        remark = _map_field(fields, config.mapping.bom_fields, "remark", "remark")
-        if not remark:
-            remark = fields.get("remark", "")
+        material = bom_entry.get("Material", "") or ""
+        remark = bom_entry.get("Remark", "") or ""
 
         # 尝试匹配子图纸
         child_id = _match_child_drawing(part_number, existing_drawings + [drawing])
@@ -298,61 +254,6 @@ def _sync_bom(
         result.bom_items += 1
 
     drawing.has_bom = True
-
-
-def _find_associated_part_id(wc_item: dict) -> Optional[str]:
-    """从 CAD Document 的 links 中找到关联的 Part ID。
-
-    Windchill CAD Document 响应中通常有 links 数组，
-    其中包含 rel="associatedPart" 的条目。
-    """
-    links = wc_item.get("links") or []
-    for link in links:
-        rel = link.get("rel") or link.get("rel") if isinstance(link, dict) else ""
-        if "associatedPart" in rel:
-            href = link.get("href") or link.get("href", "")
-            return href.rsplit("/", 1)[-1] if href else None
-    return None
-
-
-def _get_wc_id(item: dict) -> str:
-    """从 Windchill 响应项中提取唯一 ID。"""
-    raw = item.get(WC_ID_KEY) or item.get("id", "")
-    return str(raw)
-
-
-def _get_wc_field_value(fields: dict, field_name: str) -> str:
-    """从 Windchill 字段映射中取值。
-
-    支持点号路径: "version.value" → fields["version"]["value"]
-    """
-    parts = field_name.split(".")
-    val = fields
-    for part in parts:
-        if isinstance(val, dict):
-            val = val.get(part, "")
-        else:
-            return ""
-    return str(val) if val and val != "" else ""
-
-
-def _map_field(
-    fields: dict,
-    mapping_list: list,
-    wc_default: str,
-    platform_default: str,
-) -> str:
-    """按映射配置取值，兜底使用默认字段名。"""
-    for m in mapping_list:
-        if m.wc and m.wc == wc_default:
-            val = _get_wc_field_value(fields, m.wc)
-            if val:
-                return val
-    # fallback to default field name
-    val = _get_wc_field_value(fields, wc_default)
-    if val:
-        return val
-    return ""
 
 
 def _match_child_drawing(

@@ -60,7 +60,7 @@ services:
       DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/knowledge_agent"
       REDIS_URL: "redis://redis:6379/0"
       DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY}"
-      GUNICORN_WORKERS: "${GUNICORN_WORKERS:-4}"
+      GUNICORN_WORKERS: "${GUNICORN_WORKERS:-1}"
       OIDC_ISSUER: "${OIDC_ISSUER:-}"
       OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
       OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
@@ -76,9 +76,21 @@ services:
       WECOM_OAUTH_ENABLED: "${WECOM_OAUTH_ENABLED:-false}"
       WECOM_OAUTH_CALLBACK_URL: "${WECOM_OAUTH_CALLBACK_URL:-}"
       PLATFORM_URL: "${PLATFORM_URL:-http://localhost:3000}"
+      WINDCHILL_HOST: "61.169.97.58"
+      WINDCHILL_HTTP_PORT: "7380"
+      WINDCHILL_SSH_PORT: "7322"
+      WINDCHILL_SSH_HOST: "pisxsh.8866.org"
+      WINDCHILL_USER: "administrator"
+      WINDCHILL_PASSWORD: "Pisx@123"
+      WINDCHILL_HOME: "D:/ptc/Windchill_12.1/Windchill"
+      ORACLE_HOME: "D:/oracle/WINDOWS.X64_193000_db_home"
+      WINDCHILL_ODATA_USER: "wcadmin"
+      WINDCHILL_ODATA_PASSWORD: "wcadmin"
+      EMBEDDING_MODEL: "${EMBEDDING_MODEL:-}"
     volumes:
       - uploads:/app/uploads
       - huggingface_cache:/tmp/fastembed_cache
+      - /Users/maoliangliang:/host/Users/maoliangliang:ro
     depends_on:
       postgres:
         condition: service_healthy

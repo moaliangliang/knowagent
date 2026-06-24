@@ -10,6 +10,7 @@ from app.config import settings
 JWT_SECRET = settings.jwt_secret_key
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_HOURS = 24
+DEV_USER_ID = "00000000-0000-0000-0000-000000000001"
 
 
 def hash_password(password: str) -> str:

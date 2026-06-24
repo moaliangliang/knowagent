@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import DocumentList from "@/components/DocumentList";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
 export default function AdminPage() {
   const [user, setUser] = useState<{ name?: string; email?: string } | null>();

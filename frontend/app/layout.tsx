@@ -4,8 +4,12 @@ import { AuthProvider } from "@/lib/context/AuthContext";
 import Navbar from "@/components/Navbar";
 
 export const metadata: Metadata = {
-  title: "Knowledge Agent",
-  description: "Enterprise AI Knowledge Assistant",
+  title: "知行 · KnowAgent — AI Knowledge Agent",
+  description: "Enterprise AI Knowledge Assistant — 连接 Windchill PLM 与企业知识库的智能引擎",
+  icons: {
+    icon: "/icon.svg",
+    apple: "/icon.svg",
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

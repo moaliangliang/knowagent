@@ -172,8 +172,150 @@ class HybridRetriever(Retriever):
         ]
 
 
+# ── 同义词映射（中英文技术术语扩展） ──────────────
+_SYNONYM_MAP: dict[str, list[str]] = {
+    # 零件/部件
+    "零件": ["部件", "物料", "part", "Part", "元件", "组件"],
+    "部件": ["零件", "物料", "part", "Part", "组件"],
+    "物料": ["零件", "部件", "材料", "part"],
+    # BOM
+    "bom": ["物料清单", "零件表", "结构", "Bom", "BOM"],
+    "物料清单": ["bom", "零件表", "BOM"],
+    # 图纸
+    "图纸": ["图", "drawing", "工程图", "cad"],
+    "图号": ["图纸编号", "drawing_number", "代号", "零件号"],
+    "零件号": ["图号", "物料编号", "零件编号", "代号", "part number", "number"],
+    # 变更
+    "变更": ["ecr", "eco", "ecn", "change", "工程变更", "改版"],
+    "变更单": ["cr", "co", "cn", "ecr", "eco"],
+    # 审批
+    "审批": ["审核", "批准", "approve", "approval", "review"],
+    "批准": ["审批", "同意", "approve"],
+    # 文档
+    "文档": ["文件", "document", "doc", "资料"],
+    "文件": ["文档", "document"],
+    # 查询
+    "查找": ["搜索", "查询", "找", "search", "query", "find", "list"],
+    "搜索": ["查找", "查询", "search"],
+    "查询": ["查找", "搜索", "query"],
+    # 生命周期
+    "发布": ["发布", "release", "released", "已发布"],
+    "废止": ["作废", "废", "obsolete", "废弃"],
+    "在制": ["inwork", "工作中", "起草"],
+    # 状态
+    "状态": ["status", "state", "阶段", "生命周期"],
+    # 数量
+    "多少个": ["多少", "几个", "列表", "所有", "列出", "全部"],
+    "有哪些": ["有哪些", "列出", "清单", "列表"],
+}
+
+# ── 常见拼写错误修正（目前是精确替换，可扩展为编辑距离） ──
+_COMMON_TYPOS: dict[str, str] = {
+    "parp": "part",
+    "pars": "parts",
+    "partss": "parts",
+    "docment": "document",
+    "documetn": "document",
+    "documnts": "documents",
+    "bom": "bom",
+    "bomm": "bom",
+    "windchill": "windchill",
+    "windchil": "windchill",
+    "windchilll": "windchill",
+    "approv": "approve",
+    "rejet": "reject",
+    "rejct": "reject",
+    "querying": "query",
+    "qurey": "query",
+    "serach": "search",
+    "searc": "search",
+    "seachr": "search",
+    "qty": "quantity",
+    "quntity": "quantity",
+    "qunatity": "quantity",
+}
+
+
+def _apply_synonym_expansion(question: str) -> str:
+    """对用户问题应用同义词扩展，生成更丰富的查询表达。
+
+    策略：对每个中文问句中的关键词，在尾部追加英文/中文同义词，
+    使 BM25 和向量检索都能命中不同表述。
+    """
+    import re
+
+    expanded = question
+    tokens = set(jieba.lcut(question.lower()))
+
+    found_synonyms: list[str] = []
+    for token in tokens:
+        if token in _SYNONYM_MAP:
+            for syn in _SYNONYM_MAP[token]:
+                if syn not in question and syn not in found_synonyms:
+                    found_synonyms.append(syn)
+
+    # 英文同义词偏向尾部追加，中文直接嵌入
+    if found_synonyms:
+        en_syns = [s for s in found_synonyms if s.isascii() and not s.isdigit()]
+        cn_syns = [s for s in found_synonyms if not s.isascii()]
+        if en_syns:
+            expanded = f"{expanded} {' '.join(en_syns[:5])}"
+        if cn_syns:
+            expanded = f"{expanded} {' '.join(cn_syns[:5])}"
+
+    return expanded
+
+
+def _correct_typos(question: str) -> str:
+    """修正常见拼写错误（只针对英文 token）。"""
+    import re
+    tokens = re.findall(r'\b[a-zA-Z]+\b', question)
+    fixed = question
+    for token in tokens:
+        lower = token.lower()
+        if lower in _COMMON_TYPOS and _COMMON_TYPOS[lower] != lower:
+            # 保留原大小写风格
+            replacement = _COMMON_TYPOS[lower]
+            if token[0].isupper():
+                replacement = replacement.capitalize()
+            fixed = fixed.replace(token, replacement, 1)
+    return fixed
+
+
 def rewrite_query(question: str, history: list[dict] | None = None) -> str:
-    """Rewrite multi-turn context into a standalone question."""
-    if not history:
-        return question
+    """重写用户查询以提升检索召回率。
+
+    策略：
+    1. 多轮对话：将历史上下文拼入当前问题（简单拼接，保留原始语义）
+    2. 同义词扩展：中文关键词 → 中英文同义词追加
+    3. 拼写修正：常见英文 typos 自动纠正
+
+    Args:
+        question: 用户当前问题
+        history: 可选的历史消息列表 [{"role": ..., "content": ...}, ...]
+
+    Returns:
+        重写后的查询字符串。
+    """
+
+    # Step 1: 修正拼写
+    question = _correct_typos(question)
+
+    # Step 2: 多轮上下文拼接
+    if history:
+        # 取最近 1 轮用户问题作为上下文
+        recent_questions = []
+        for msg in reversed(history):
+            if msg.get("role") == "user":
+                recent_questions.append(msg.get("content", ""))
+            if len(recent_questions) >= 1:
+                break
+        if recent_questions:
+            # 如果当前问题太短（<4字），用前一轮的问题补充
+            if len(question.strip()) < 4:
+                question = f"{recent_questions[0]} {question}"
+
+    # Step 3: 同义词扩展
+    question = _apply_synonym_expansion(question)
+
     return question

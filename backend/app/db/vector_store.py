@@ -69,7 +69,6 @@ class VectorStore:
             for c in chunks:
                 session.add(ChunkVector(
                     id=c["chunk_id"],
-                    chunk_id=c["chunk_id"],
                     document_id=c["document_id"],
                     content=c["content"],
                     meta=json.dumps(c.get("metadata", {})),
@@ -84,8 +83,8 @@ class VectorStore:
         """Search vectors, optionally filtered by user's document permissions."""
         session = SessionLocal()
         try:
-            # HNSW ef_search: 40 for speed (3-8ms), 200+ for higher recall
-            session.execute(text("SET LOCAL hnsw.ef_search = 40"))
+            # HNSW ef_search: 200 for good recall, adjust up/down per environment
+            session.execute(text("SET LOCAL hnsw.ef_search = 200"))
 
             base_query = session.query(
                 ChunkVector,

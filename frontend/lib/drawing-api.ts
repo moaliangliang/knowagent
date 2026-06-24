@@ -1,6 +1,6 @@
 import { fetchWithTimeout, extractError } from "./fetch-utils";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
 export interface Drawing {
   id: string;
@@ -68,9 +68,12 @@ export async function uploadBom(file: File): Promise<BomUploadResult> {
   return res.json();
 }
 
-export async function listDrawings(folder = ""): Promise<Drawing[]> {
-  const params = folder ? `?folder=${encodeURIComponent(folder)}` : "";
-  const res = await fetchWithTimeout(`${API_BASE}/api/drawings${params}`, { credentials: "include" });
+export async function listDrawings(folder = "", search = ""): Promise<Drawing[]> {
+  const params = new URLSearchParams();
+  if (folder) params.set("folder", folder);
+  if (search) params.set("search", search);
+  const qs = params.toString();
+  const res = await fetchWithTimeout(`${API_BASE}/api/drawings${qs ? `?${qs}` : ""}`, { credentials: "include" });
   if (!res.ok) throw new Error(await extractError(res));
   return res.json();
 }
@@ -122,29 +125,6 @@ export async function createDrawingFolder(name: string): Promise<void> {
   if (!res.ok) throw new Error(await extractError(res));
 }
 
-export interface GenerateDrawingData {
-  drawing_number: string;
-  drawing_name: string;
-  material?: string;
-  scale?: string;
-  weight?: string;
-  sheet_total?: string;
-  sheet_number?: string;
-  drafter?: string;
-  reviewer?: string;
-  date?: string;
-  review_date?: string;
-  company_name?: string;
-  bom_items?: {
-    item_no: number | string;
-    part_number: string;
-    part_name: string;
-    quantity: number | string;
-    material?: string;
-    remark?: string;
-  }[];
-}
-
 export async function generateDrawingPdf(id: string): Promise<void> {
   const res = await fetchWithTimeout(`${API_BASE}/api/drawings/${id}/generate-pdf`, {
     credentials: "include",
@@ -152,18 +132,6 @@ export async function generateDrawingPdf(id: string): Promise<void> {
   if (!res.ok) throw new Error(await extractError(res));
   const blob = await res.blob();
   downloadBlob(blob, `drawing-${id}.pdf`);
-}
-
-export async function generateCustomDrawing(data: GenerateDrawingData): Promise<void> {
-  const res = await fetchWithTimeout(`${API_BASE}/api/drawings/generate`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-    credentials: "include",
-  });
-  if (!res.ok) throw new Error(await extractError(res));
-  const blob = await res.blob();
-  downloadBlob(blob, `${data.drawing_number || "drawing"}.pdf`);
 }
 
 function downloadBlob(blob: Blob, filename: string) {
@@ -174,5 +142,5 @@ function downloadBlob(blob: Blob, filename: string) {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 200);
 }

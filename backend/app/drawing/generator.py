@@ -11,7 +11,6 @@ Usage:
 """
 
 import os
-from io import BytesIO
 
 from fpdf import FPDF
 
@@ -93,10 +92,6 @@ TITLE_ROWS = [
     ],
 ]
 
-# Total title block rows height
-TITLE_ROWS_H = 8 * len(TITLE_ROWS)  # 8mm per row
-
-
 def _find_chinese_font() -> str:
     """Find the first available Chinese font file path."""
     for path in _CHINESE_FONT_PATHS:
@@ -117,17 +112,28 @@ def _find_chinese_font() -> str:
     return ""
 
 
+_CHINESE_FONT_CACHE: str | None = None
+
+
+def _get_chinese_font() -> str:
+    global _CHINESE_FONT_CACHE
+    if _CHINESE_FONT_CACHE is None:
+        _CHINESE_FONT_CACHE = _find_chinese_font()
+    return _CHINESE_FONT_CACHE
+
+
 class DrawingPDF(FPDF):
     """PDF document for engineering drawing generation."""
 
     def __init__(self):
         super().__init__(unit="mm", format="A4")
-        self.font_path = _find_chinese_font()
-        if self.font_path:
-            if self.font_path.endswith(".ttc"):
-                self.add_font("zh", "", self.font_path, uni=True)
-            else:
-                self.add_font("zh", "", self.font_path)
+        font_path = _get_chinese_font()
+        if not font_path:
+            raise RuntimeError(
+                "No Chinese font found. Install fonts-wqy-microhei or set "
+                "_CHINESE_FONT_PATHS to a valid font path."
+            )
+        self.add_font("zh", "", font_path, collection_font_number=0)
 
     def _zh(self, size: int = 3.5):
         """Set Chinese font."""
@@ -150,6 +156,7 @@ class DrawingPDF(FPDF):
         # Calculate row heights (equally divide TITLE_H)
         n_rows = len(TITLE_ROWS)
         row_h = TITLE_H / n_rows
+        self.set_line_width(0.25)
 
         for row_idx, row_def in enumerate(TITLE_ROWS):
             y = tb_y + row_idx * row_h
@@ -164,7 +171,6 @@ class DrawingPDF(FPDF):
             for col_idx, (label, key, colspan) in enumerate(row_def):
                 w = col_widths[col_idx]
                 # Draw cell border
-                self.set_line_width(0.25)
                 self.rect(x, y, w, row_h)
 
                 # Draw text

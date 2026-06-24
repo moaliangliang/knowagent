@@ -46,8 +46,14 @@ class BOMItem(Base):
 
 def init_drawing_db(engine=None):
     from app.db.models import engine as default_engine
-    Base.metadata.create_all(bind=engine or default_engine)
-    _ensure_drawing_indexes(engine or default_engine)
+    from sqlalchemy import text as sa_text
+    eng = engine or default_engine
+    Base.metadata.create_all(bind=eng)
+    # 确保 pg_trgm 扩展已安装（用于 trigram 模糊搜索索引）
+    with eng.connect() as conn:
+        conn.execute(sa_text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+        conn.commit()
+    _ensure_drawing_indexes(eng)
 
 
 def _ensure_drawing_indexes(engine):
@@ -58,6 +64,14 @@ def _ensure_drawing_indexes(engine):
         "CREATE INDEX IF NOT EXISTS idx_drawings_status ON drawings(status)",
         "CREATE INDEX IF NOT EXISTS idx_bom_items_drawing_id ON bom_items(drawing_id)",
         "CREATE INDEX IF NOT EXISTS idx_bom_items_child_drawing_id ON bom_items(child_drawing_id)",
+        # B-tree indexes for exact/prefix drawing_number/drawing_name lookups
+        "CREATE INDEX IF NOT EXISTS idx_drawings_number ON drawings(drawing_number)",
+        "CREATE INDEX IF NOT EXISTS idx_drawings_name ON drawings(drawing_name)",
+        # Trigram GIN indexes for ILIKE/模糊搜索 (需要 pg_trgm 扩展)
+        "CREATE INDEX IF NOT EXISTS idx_drawings_number_trgm ON drawings USING gin (drawing_number gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_drawings_name_trgm ON drawings USING gin (drawing_name gin_trgm_ops)",
+        # B-tree index for BOM part_number lookups
+        "CREATE INDEX IF NOT EXISTS idx_bom_items_part_number ON bom_items(part_number)",
     ]
     with engine.connect() as conn:
         for idx in indexes:

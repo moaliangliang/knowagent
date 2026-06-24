@@ -72,6 +72,7 @@ export default function DrawingsPage() {
   const [error, setError] = useState<string>("");
   const [folders, setFolders] = useState<string[]>([]);
   const [browseFolder, setBrowseFolder] = useState("");
+  const [searchTerm, setSearchTerm] = useState("");
   const [uploadFolder, setUploadFolder] = useState("");
   const [newFolderName, setNewFolderName] = useState("");
   const [showNewFolder, setShowNewFolder] = useState(false);
@@ -93,18 +94,18 @@ export default function DrawingsPage() {
     company_name: "",
   });
 
-  const fetchDrawings = useCallback(async (folder = "") => {
+  const fetchDrawings = useCallback(async (folder = "", search = "") => {
     try {
-      setDrawings(await listDrawings(folder));
+      setDrawings(await listDrawings(folder, search));
     } catch (err) {
       setError(err instanceof Error ? err.message : "获取图纸列表失败");
     }
   }, []);
 
   useEffect(() => {
-    fetchDrawings(browseFolder);
+    fetchDrawings(browseFolder, searchTerm);
     listDrawingFolders().then(setFolders).catch(() => {});
-  }, [fetchDrawings, browseFolder]);
+  }, [fetchDrawings, browseFolder, searchTerm]);
 
   const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -169,16 +170,6 @@ export default function DrawingsPage() {
       if (selectedId === id) {
         setSelectedId(null);
         setBomTree([]);
-      } else if (selectedId) {
-        // Refresh BOM tree in case the deleted drawing was a child
-        setLoadingBom(true);
-        try {
-          setBomTree(await getBomTree(selectedId));
-        } catch {
-          // ignore refresh error
-        } finally {
-          setLoadingBom(false);
-        }
       }
       await fetchDrawings(browseFolder);
     } catch (err) {
@@ -348,6 +339,16 @@ export default function DrawingsPage() {
                 {f}
               </button>
             ))}
+          </div>
+          {/* 搜索输入框 — 模糊匹配图号/图名 */}
+          <div className="mb-3">
+            <input
+              type="text"
+              placeholder="🔍 搜索图号或图名..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-400 focus:outline-none"
+            />
           </div>
           <div className="space-y-2">
             {drawings.length === 0 && (

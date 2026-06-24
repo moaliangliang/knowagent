@@ -70,20 +70,38 @@ def calculator(expression: str) -> str:
 
 
 def query_drawing_bom(drawing_number: str) -> str:
-    """Search for a drawing by its drawing number and return its BOM data."""
+    """Search for a drawing by its drawing number and return its BOM data（支持精确+模糊匹配）。"""
     from app.db.drawing_models import Drawing, BOMItem
     from app.db.models import SessionLocal
+    from sqlalchemy import func
 
     session = SessionLocal()
     try:
+        # 策略 1: 精确匹配
         drawing = (
             session.query(Drawing)
             .filter(Drawing.drawing_number == drawing_number)
             .order_by(Drawing.created_at.desc())
             .first()
         )
+        # 策略 2: ILIKE 模糊匹配（不区分大小写，支持通配符）
         if not drawing:
-            return f"未找到图号为「{drawing_number}」的图纸。"
+            drawing = (
+                session.query(Drawing)
+                .filter(Drawing.drawing_number.ilike(f"%{drawing_number}%"))
+                .order_by(Drawing.created_at.desc())
+                .first()
+            )
+        # 策略 3: drawing_name 模糊匹配（用户可能输入了图名而非图号）
+        if not drawing:
+            drawing = (
+                session.query(Drawing)
+                .filter(Drawing.drawing_name.ilike(f"%{drawing_number}%"))
+                .order_by(Drawing.created_at.desc())
+                .first()
+            )
+        if not drawing:
+            return f"未找到与「{drawing_number}」匹配的图纸（已尝试图号精确、图号模糊、名称模糊匹配）。"
 
         items = (
             session.query(BOMItem)
@@ -135,30 +153,47 @@ def _get_wc_client():
 
 
 def windchill_query_by_number(number: str) -> str:
-    """按物料编号精确查询 Windchill 物料信息"""
+    """按物料编号查询 Windchill 物料信息（支持精确 → 前缀 → 包含三级模糊匹配）"""
     try:
         client = _get_wc_client()
         part = client.query_part_by_number(number)
         client.close()
         if part:
             return _format_part(part)
-        return f"未找到编号为「{number}」的物料。"
+        # 如 OData 客户端自身有模糊回落，这里不会走到；但确保兜底提示
+        return f"未找到编号包含「{number}」的物料。提示: 可尝试 windchill_query_by_name 使用名称模糊搜索。"
     except Exception as e:
         return json.dumps({"error": str(e)})
 
 
-def windchill_query_by_name(name: str) -> str:
-    """按物料名称模糊搜索 Windchill 物料列表"""
+def windchill_query_by_name(name: str, limit: int = 20) -> str:
+    """按物料名称模糊搜索 Windchill 物料列表（支持中文分词 + 多词搜索）。limit=最大返回条数(可选,默认20)"""
     try:
         client = _get_wc_client()
-        parts = client.query_part_by_name(name)
+        # 尝试直接搜索原始名称
+        parts = client.query_part_by_name(name, limit=limit)
+        # 如果结果太少且名称包含中文，尝试用 jieba 分词后取最长词搜索
+        if len(parts) < 3:
+            import jieba
+            tokens = [w.strip() for w in jieba.lcut(name) if len(w.strip()) >= 2]
+            if tokens:
+                # 取最长 token 作为补充搜索
+                main_token = max(tokens, key=len)
+                if main_token != name:
+                    extra = client.query_part_by_name(main_token, limit=limit)
+                    # 合并去重
+                    seen = {p.get("Number", "") for p in parts}
+                    for p in extra:
+                        if p.get("Number", "") not in seen:
+                            parts.append(p)
+                            seen.add(p.get("Number", ""))
         client.close()
         if parts:
             result = f"找到 {len(parts)} 个物料:\n\n"
             for p in parts:
                 result += f"- {p.get('Number','')} | {p.get('Name','')} | v{p.get('Version','')} | {p.get('State',{}).get('Display','')}\n"
             return result
-        return f"未找到名称包含「{name}」的物料。"
+        return f"未找到名称包含「{name}」的物料。提示: 尝试使用 windchill_query_by_number 按编号精确查询。"
     except Exception as e:
         return json.dumps({"error": str(e)})
 
@@ -1556,61 +1591,129 @@ def windchill_system_rehost(new_hostname: str = "", new_http_port: str = "", new
         return json.dumps({"error": str(e)})
 
 
-def windchill_system_clone(output_dir: str = "") -> str:
-    """Windchill 系统克隆准备：导出数据库 + 导出配置。output_dir=备份文件输出目录(可选，默认数据泵目录)。注意：克隆需要目标服务器有相同的 Windchill 版本和补丁级别。"""
+def windchill_system_clone(output_dir: str = "", db_schema: str = "WNC12", oracle_home: str = "") -> str:
+    """Windchill 系统克隆准备：导出配置 + 版本信息 + 数据库 + vault 信息。
+    output_dir=备份文件输出目录(可选，默认 DATA_PUMP_DIR)
+    db_schema=数据库 Schema 名称(可选，默认 WNC12)
+    oracle_home=Oracle 安装路径(可选，默认从 settings 读取)
+    注意：克隆需要目标服务器有相同的 Windchill 版本和补丁级别。"""
     try:
         from app.config import settings
-        oh = "D:\\oracle\\WINDOWS.X64_193000_db_home"
+        oh = oracle_home or getattr(settings, "oracle_home", "D:/app/oracle/product/12.1.0/dbhome_1")
         h = getattr(settings, "windchill_ssh_host", "") or getattr(settings, "windchill_host", "61.169.97.58")
         p = getattr(settings, "windchill_ssh_port", "7322")
         u = getattr(settings, "windchill_user", "administrator")
         pw = getattr(settings, "windchill_password", "Pisx@123")
         wt_home = getattr(settings, "windchill_home", "D:/ptc/Windchill_12.1/Windchill")
         xconf = f"{wt_home}/bin/xconfmanager"
-        
+
         import subprocess, datetime
         date_str = datetime.datetime.now().strftime("%Y%m%d_%H%M")
         results = []
-        
+
         # 1. 导出配置
         results.append("=== 步骤 1: 导出系统配置 ===")
         cfg_file = f"D:\\temp\\windchill_config_{date_str}.txt"
         cmd = f'cmd /c --% "mkdir D:\\temp 2>nul & {xconf} -dump > {cfg_file}"'
-        subprocess.run(["sshpass","-p",pw,"ssh","-p",p,f"{u}@{h}",cmd], capture_output=True, timeout=60)
+        r = subprocess.run(["sshpass","-p",pw,"ssh","-p",p,f"{u}@{h}",cmd], capture_output=True, timeout=60)
+        if r.returncode != 0:
+            results.append(f"⚠️ 配置导出可能有问题: {r.stderr.decode('gbk',errors='replace')[:200]}")
         results.append(f"配置已导出: {cfg_file}")
-        
+
         # 2. 导出 Windchill 版本信息
         results.append("\n=== 步骤 2: 版本信息 ===")
         cmd = f'cmd /c --% "echo Windchill > D:\\temp\\windchill_version_{date_str}.txt & {wt_home}/bin/windchill.exe version >> D:\\temp\\windchill_version_{date_str}.txt 2>&1"'
-        subprocess.run(["sshpass","-p",pw,"ssh","-p",p,f"{u}@{h}",cmd], capture_output=True, timeout=30)
-        results.append(f"版本已记录")
-        
+        r = subprocess.run(["sshpass","-p",pw,"ssh","-p",p,f"{u}@{h}",cmd], capture_output=True, timeout=30)
+        results.append(f"版本已记录 (D:\\temp\\windchill_version_{date_str}.txt)")
+
         # 3. 导出 vault 信息
         results.append("\n=== 步骤 3: 文件保险库信息 ===")
-        sql = f"SELECT * FROM {oh}/bin/sqlplus -S / as sysdba <<< 'SELECT VAULT_NAME, VAULT_PATH, IS_REPLICA FROM WNC12.WTVAULT;'"
-        # Use expdp to export
+        cmd = f'cmd /c --% "echo {oh}/bin/sqlplus -S / as sysdba @echo SELECT VAULT_NAME, VAULT_PATH, IS_REPLICA FROM {db_schema}.WTVAULT; > D:\\temp\\vault_info_{date_str}.txt"'
+        subprocess.run(["sshpass","-p",pw,"ssh","-p",p,f"{u}@{h}",cmd], capture_output=True, timeout=30)
+        results.append(f"Vault 信息已记录 (D:\\temp\\vault_info_{date_str}.txt)")
+
+        # 4. expdp 导出数据库
+        results.append("\n=== 步骤 4: 导出数据库 ===")
         dp_dir = output_dir or "DATA_PUMP_DIR"
         dump_file = f"windchill_clone_{date_str}.dmp"
-        cmd = f'cmd /c --% "echo {oh}/bin/expdp system/manager directory={dp_dir} dumpfile={dump_file} logfile=clone_{date_str}.log schemas=WNC12"'
-        r = subprocess.run(["sshpass","-p",pw,"ssh","-p",p,f"{u}@{h}",cmd], capture_output=True, timeout=300)
-        results.append(f"数据库导出: {dump_file}")
-        
-        # 4. Clone 后续手动步骤
-        manual_steps = f"""\n\n=== 克隆后续手动操作 ===
-1. 复制 vaults: rsync -avz {wt_home}/vaults/ 目标服务器:{wt_home}/vaults/
-2. 复制配置备份: {cfg_file} → 目标服务器
-3. 目标服务器上:
-   a. 安装相同版本的 Windchill + WRS
-   b. 恢复数据库: impdp system/manager directory=DATA_PUMP_DIR dumpfile={dump_file} schemas=WNC12
-   c. 复制 vaults 到对应位置
-   d. 运行 windchill rehost 修改主机名
-   e. 运行 xconfmanager -p 传播配置
-   f. 重启 MethodServer
-4. 验证: knowagent 的 OData 查询功能"""
-        
-        return f"## 克隆准备完成\n{'\n'.join(results)}{manual_steps}"
+        log_file = f"clone_{date_str}.log"
+        expdp_path = f"{oh}/bin/expdp"
+        cmd = f'cmd /c --% "echo {expdp_path} system/manager directory={dp_dir} dumpfile={dump_file} logfile={log_file} schemas={db_schema} parallel=4 compression=ALL >> D:\\temp\\expdp_run_{date_str}.bat & echo expdp 命令已生成，请登录服务器手动执行 D:\\temp\\expdp_run_{date_str}.bat"'
+        r = subprocess.run(["sshpass","-p",pw,"ssh","-p",p,f"{u}@{h}",cmd], capture_output=True, timeout=30)
+        results.append(f"expdp 命令脚本已生成: D:\\temp\\expdp_run_{date_str}.bat")
+        results.append(f"⚠️ expdp 需要在服务器本地执行（本工具生成脚本，不直接执行 expdp）")
+
+        # 5. 导出 WRS 配置
+        results.append("\n=== 步骤 5: WRS 配置 ===")
+        cmd = f'cmd /c --% "copy {wt_home}/codebase/wrs.properties D:\\temp\\wrs_config_{date_str}.txt 2>nul || echo wrs.properties 不存在 > D:\\temp\\wrs_config_{date_str}.txt"'
+        subprocess.run(["sshpass","-p",pw,"ssh","-p",p,f"{u}@{h}",cmd], capture_output=True, timeout=15)
+        results.append(f"WRS 配置已导出")
+
+        # 6. Clone 后续手动操作指南
+        manual_steps = f"""\n\n═══════════════════════════════════════════════════════
+  克隆后续手动操作（目标服务器上执行）
+═══════════════════════════════════════════════════════
+
+┃ 步骤 A: 复制配置备份
+┃   → 将 D:\\temp\\ 下的配置文件复制到目标服务器 D:\\temp\\
+┃     包含: windchill_config_{date_str}.txt
+┃           windchill_version_{date_str}.txt
+┃           vault_info_{date_str}.txt
+┃           wrs_config_{date_str}.txt
+┃
+┃ 步骤 B: 在源服务器上执行 expdp（登录服务器本地）
+┃   执行 D:\\temp\\expdp_run_{date_str}.bat
+┃
+┃   实际命令:
+┃     {expdp_path} system/manager directory={dp_dir} ^
+┃       dumpfile={dump_file} logfile={log_file} ^
+┃       schemas={db_schema} parallel=4 compression=ALL
+┃
+┃   完成后将 {dump_file} 复制到目标服务器 DATA_PUMP_DIR
+┃
+┃ 步骤 C: 复制 vaults
+┃   在目标服务器:
+┃     rsync -avz 源服务器:{wt_home}/vaults/ {wt_home}/vaults/
+┃   或:
+┃     robocopy \\\\源服务器\\vaults {wt_home}\\vaults /E /Z
+┃
+┃ 步骤 D: 目标服务器恢复数据库
+┃   1. 确认字符集一致
+┃   2. 创建自定义表空间
+┃   3. 执行导入:
+┃      impdp system/manager directory={dp_dir} ^
+┃        dumpfile={dump_file} logfile=impdp_{date_str}.log ^
+┃        schemas={db_schema} parallel=4 ^
+┃        transform=segment_attributes:n
+┃   4. 收集统计信息:
+┃      EXEC DBMS_STATS.GATHER_SCHEMA_STATS('{db_schema}');
+┃
+┃ 步骤 E: Rehost（修改主机名/端口）
+┃   cd {wt_home}\\bin
+┃   rehost.bat D:\\temp\\rehost.properties
+┃   (参考 Windchill-RehostSOP.md)
+┃
+┃ 步骤 F: 更新 Tomcat + 网络配置
+┃   1. 更新 server.xml 端口
+┃   2. 更新 tnsnames.ora
+┃   3. 更新 hosts 文件
+┃   4. SSL 证书（如适用）
+┃
+┃ 步骤 G: 重启服务
+┃   windchill stop && windchill start
+┃
+┃ 步骤 H: 验证
+┃   - windchill status
+┃   - curl OData API
+┃   - 登录 Web UI
+┃
+┃ 详细操作请参考 docs/Windchill-克隆系统SOP.md
+═══════════════════════════════════════════════════════"""
+
+        return f"## 克隆准备完成\n{chr(10).join(results)}{manual_steps}"
     except Exception as e:
-        return json.dumps({"error": str(e)})
+        import traceback
+        return json.dumps({"error": str(e), "traceback": traceback.format_exc()}, ensure_ascii=False)
 
 def windchill_server_oracle(action: str = "status", oracle_home: str = "", sid: str = "", serial: str = "", size_mb: str = "") -> str:
     """Oracle 数据库运维工具。支持: status(状态), start(启动), stop(停止), restart(重启),

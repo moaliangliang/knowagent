@@ -107,12 +107,17 @@ async def list_documents(
     skip: int = 0,
     limit: int = 50,
     folder: str = Query("", description="Filter by folder path"),
+    search: str = Query("", description="Fuzzy search by filename"),
     db: Session = Depends(get_db),
     user: dict = Depends(require_auth),
 ):
     query = db.query(Document)
     if folder:
         query = query.filter(Document.folder_path == folder)
+    if search:
+        query = query.filter(
+            text("documents.filename ILIKE :q")
+        ).params(q=f"%{search}%")
 
     # Non-admin: filter by permission
     if user.get("role") != "admin":

@@ -5,6 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
+from sqlalchemy import text as sa_text
 from sqlalchemy.orm import Session
 
 from app.auth.deps import optional_auth
@@ -225,6 +226,7 @@ async def list_drawings(
     skip: int = 0,
     limit: int = 50,
     folder: str = Query("", description="Filter by folder path"),
+    search: str = Query("", description="Fuzzy search by drawing_number or drawing_name"),
     _user: dict | None = Depends(optional_auth),
 ):
     session = _get_db()
@@ -232,6 +234,13 @@ async def list_drawings(
         query = session.query(Drawing)
         if folder:
             query = query.filter(Drawing.folder_path == folder)
+        if search:
+            # trigram ILIKE 模糊匹配（同时搜图号和图名）
+            query = query.filter(
+                sa_text(
+                    "drawing_number ILIKE :q OR drawing_name ILIKE :q"
+                )
+            ).params(q=f"%{search}%")
         dwgs = (
             query
             .order_by(Drawing.created_at.desc())

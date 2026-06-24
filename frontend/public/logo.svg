@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 60" width="240" height="60">
+  <defs>
+    <linearGradient id="primary" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#1a73e8"/>
+      <stop offset="100%" style="stop-color:#0d47a1"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#ff6d00"/>
+      <stop offset="100%" style="stop-color:#e65100"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Icon: 38x38 centered at y=11 -->
+  <g transform="translate(4, 11)">
+    <!-- Background circle -->
+    <circle cx="19" cy="19" r="19" fill="url(#primary)" opacity="0.08"/>
+
+    <!-- Gear (agent/action) - partial ring -->
+    <path d="M19 6a13 13 0 0 0-9.19 3.81 13 13 0 0 0 0 18.38"
+          fill="none" stroke="url(#primary)" stroke-width="2.5" stroke-linecap="round"/>
+    <circle cx="19" cy="19" r="10" fill="none" stroke="url(#primary)" stroke-width="2"/>
+
+    <!-- Gear teeth -->
+    <g fill="url(#primary)">
+      <rect x="17" y="3" width="4" height="4" rx="1"/>
+      <rect x="17" y="31" width="4" height="4" rx="1"/>
+      <rect x="3" y="17" width="4" height="4" rx="1"/>
+      <rect x="31" y="17" width="4" height="4" rx="1"/>
+      <rect x="7" y="7" width="3.5" height="3.5" rx="1" transform="rotate(-45 8.75 8.75)"/>
+      <rect x="26.5" y="26.5" width="3.5" height="3.5" rx="1" transform="rotate(-45 28.25 28.25)"/>
+      <rect x="26.5" y="7" width="3.5" height="3.5" rx="1" transform="rotate(45 28.25 8.75)"/>
+      <rect x="7" y="26.5" width="3.5" height="3.5" rx="1" transform="rotate(45 8.75 28.25)"/>
+    </g>
+
+    <!-- Open book (knowledge base) -->
+    <path d="M12 22v-8l4-2 4 2v8l-4-2-4 2z" fill="url(#accent)" opacity="0.9"/>
+    <path d="M16 12v8" stroke="url(#primary)" stroke-width="1.2"/>
+
+    <!-- Arrow (execution) -->
+    <path d="M22 24l3-3-3-3" fill="none" stroke="url(#accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M25 21h-6" stroke="url(#accent)" stroke-width="2" stroke-linecap="round"/>
+  </g>
+
+  <!-- "知行" text -->
+  <text x="55" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="22" font-weight="700" fill="url(#primary)">知行</text>
+
+  <!-- Subtitle -->
+  <text x="55" y="48" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#64748b" font-weight="400">
+    <tspan>AI Knowledge Agent</tspan>
+  </text>
+</svg>

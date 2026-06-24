@@ -2,6 +2,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text as sa_text
 
+from app.api.agent_bridge import router as agent_bridge_router
+from app.api.analytics import router as analytics_router
 from app.api.chat import router as chat_router
 from app.api.documents import router as documents_router
 from app.api.drawings import router as drawings_router
@@ -19,7 +21,7 @@ from app.log import setup_logging
 
 setup_logging()
 
-app = FastAPI(title="Knowledge Agent API")
+app = FastAPI(title="KnowAgent · 知行 API")
 
 origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
 app.add_middleware(
@@ -33,6 +35,8 @@ app.add_middleware(
 # Must add SessionMiddleware before app starts (not in startup event)
 init_auth(app)
 
+app.include_router(agent_bridge_router)
+app.include_router(analytics_router, prefix="/api")
 app.include_router(chat_router, prefix="/api")
 app.include_router(documents_router, prefix="/api")
 app.include_router(drawings_router, prefix="/api")

@@ -1,6 +1,6 @@
 import { fetchWithTimeout, extractError } from "./fetch-utils";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
 export interface Group {
   id: string;

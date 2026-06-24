@@ -103,7 +103,7 @@ export default function AdminOrganizationsPage() {
     }
     try {
       setExpandedOrg(orgId);
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/api/organizations/${orgId}/groups`, {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || ""}/api/organizations/${orgId}/groups`, {
         credentials: "include",
       });
       const data = await res.json();
@@ -116,7 +116,7 @@ export default function AdminOrganizationsPage() {
   const handleBind = async (orgId: string, groupId: string) => {
     try {
       await bindOrgGroup(orgId, groupId);
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/api/organizations/${orgId}/groups`, {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || ""}/api/organizations/${orgId}/groups`, {
         credentials: "include",
       });
       const data = await res.json();

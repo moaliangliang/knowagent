@@ -4,7 +4,7 @@ WORKDIR /app
 
 RUN sed -i "s|deb.debian.org|mirrors.aliyun.com|g" /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list 2>/dev/null; \
     apt-get update && apt-get install -y --no-install-recommends \
-    libpq-dev gcc curl fonts-wqy-microhei && \
+    libpq-dev gcc curl fonts-wqy-microhei sshpass openssh-client && \
     rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .

@@ -88,32 +88,20 @@ async def get_config(_user: dict = Depends(require_admin)):
 
 @router.get("/windchill/status")
 async def check_connection(_user: dict = Depends(require_admin)):
-    """测试 Windchill 服务器连接状态。"""
-    config = load_config(settings.windchill_config_path)
-    if not config.connection.url:
-        return {"connected": False, "message": "Windchill URL 未配置", "url": ""}
+    """测试 Windchill 服务器连接状态（通过 OData API）。"""
+    from app.windchill.client import create_client_from_settings
 
-    from app.windchill.client import WindchillClient
-
-    client = WindchillClient(config)
+    client = create_client_from_settings()
     try:
-        # 尝试查询一个已知的简单资源来验证连接
-        resp = client._client.get(f"{config.connection.url}/servlet/rest/", timeout=10)
-        if resp.status_code == 200:
-            return {"connected": True, "message": "连接成功", "url": config.connection.url}
-        elif resp.status_code == 401:
-            return {"connected": False, "message": "认证失败，请检查用户名和密码", "url": config.connection.url}
-        else:
-            return {
-                "connected": False,
-                "message": f"服务器返回 HTTP {resp.status_code}",
-                "url": config.connection.url,
-            }
+        parts = client.query_parts(limit=1)
+        if parts is not None:
+            return {"connected": True, "message": "OData 连接成功", "url": client.base_url}
+        return {"connected": False, "message": "OData 返回空数据", "url": client.base_url}
     except Exception as e:
         return {
             "connected": False,
             "message": f"连接失败: {e}",
-            "url": config.connection.url,
+            "url": client.base_url,
         }
     finally:
         client.close()

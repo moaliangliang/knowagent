@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/context/AuthContext";
 interface Message {
   role: "user" | "assistant";
   content: string;
+  messageId?: string;
   sources?: { tool: string; query: string }[];
 }
 
@@ -106,6 +107,19 @@ export default function ChatPage() {
               if (parsed.conversation_id) {
                 setConversationId(parsed.conversation_id);
               }
+              if (parsed.message_id) {
+                // 给最后一条 assistant 消息补上 messageId
+                setMessages((prev) => {
+                  const updated = [...prev];
+                  for (let i = updated.length - 1; i >= 0; i--) {
+                    if (updated[i].role === "assistant" && !updated[i].messageId) {
+                      updated[i] = { ...updated[i], messageId: parsed.message_id };
+                      break;
+                    }
+                  }
+                  return updated;
+                });
+              }
             } catch {
               console.error("Failed to parse done event:", data);
             }
@@ -168,7 +182,12 @@ export default function ChatPage() {
     <div className="flex h-screen flex-col">
       <header className="border-b bg-white px-4 py-3">
         <div className="flex items-center justify-between">
-          <h1 className="text-lg font-semibold text-gray-900">Knowledge Agent</h1>
+          <h1 className="text-lg font-semibold text-gray-900">KnowAgent · 知行</h1>
+          {messages.length > 30 && (
+            <div className="text-xs text-amber-600 bg-amber-50 px-3 py-1 rounded">
+              ⚠️ 对话超过30轮，新开标签页效果更佳
+            </div>
+          )}
           {user && (
             <span className="text-sm text-gray-500">
               你好，{user.display_name || user.username}
@@ -179,15 +198,45 @@ export default function ChatPage() {
 
       <div className="flex-1 overflow-y-auto">
         {messages.length === 0 && (
-          <div className="flex h-full items-center justify-center text-gray-400">
-            <div className="text-center">
-              <p className="text-lg font-medium">Ask your knowledge base</p>
-              <p className="mt-1 text-sm">Upload documents in the admin panel first</p>
+          <div className="flex h-full items-center justify-center">
+            <div className="max-w-md text-center">
+              <div className="mb-6 inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-blue-100">
+                <span className="text-3xl">🤖</span>
+              </div>
+              <h2 className="mb-2 text-xl font-semibold text-gray-900">
+                欢迎使用 KnowAgent · 知行
+              </h2>
+              <p className="mb-6 text-sm text-gray-500">
+                我是你的企业知识助手，可以帮你查找内部资料、解释流程、分析文档。
+              </p>
+
+              <div className="mb-6 space-y-3 text-left">
+                <div className="cursor-pointer rounded-lg border border-gray-100 bg-gray-50 p-3 transition-colors hover:bg-gray-100" onClick={() => handleSend("M8螺栓的物料编码是什么？")}>
+                  <p className="text-xs font-medium text-gray-700">📄 查规范</p>
+                  <p className="text-sm text-gray-500">"M8螺栓的物料编码是什么？"</p>
+                </div>
+                <div className="cursor-pointer rounded-lg border border-gray-100 bg-gray-50 p-3 transition-colors hover:bg-gray-100" onClick={() => handleSend("如何发起工程变更申请？")}>
+                  <p className="text-xs font-medium text-gray-700">📋 查流程</p>
+                  <p className="text-sm text-gray-500">"如何发起工程变更申请？"</p>
+                </div>
+                <div className="cursor-pointer rounded-lg border border-gray-100 bg-gray-50 p-3 transition-colors hover:bg-gray-100" onClick={() => handleSend("创建新物料的步骤是什么？")}>
+                  <p className="text-xs font-medium text-gray-700">🔧 查操作</p>
+                  <p className="text-sm text-gray-500">"创建新物料的步骤是什么？"</p>
+                </div>
+                <div className="cursor-pointer rounded-lg border border-gray-100 bg-gray-50 p-3 transition-colors hover:bg-gray-100" onClick={() => handleSend("在Windchill中创建一个技术文档，名称为技术规范说明书")}>
+                  <p className="text-xs font-medium text-gray-700">📝 创文档</p>
+                  <p className="text-sm text-gray-500">"在 Windchill 中创建技术文档"</p>
+                </div>
+              </div>
+
+              <p className="text-xs text-gray-400">
+                也可以先让管理员到"文档管理"上传资料，我就能回答更多问题。
+              </p>
             </div>
           </div>
         )}
         {messages.map((msg, i) => (
-          <ChatMessage key={i} role={msg.role} content={msg.content} sources={msg.sources} />
+          <ChatMessage key={i} role={msg.role} content={msg.content} messageId={msg.messageId} sources={msg.sources} />
         ))}
         <div ref={bottomRef} />
       </div>

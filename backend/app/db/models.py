@@ -11,8 +11,8 @@ from app.config import settings
 
 engine = create_engine(
     settings.database_url,
-    pool_size=30,
-    max_overflow=15,
+    pool_size=20,
+    max_overflow=5,
     pool_pre_ping=True,
     pool_recycle=300,
     pool_timeout=10,
@@ -137,6 +137,16 @@ class InviteToken(Base):
     token = Column(String(64), unique=True, nullable=False, index=True)
     expires_at = Column(DateTime, nullable=False)
     used_at = Column(DateTime, nullable=True)
+
+
+class MessageFeedback(Base):
+    __tablename__ = "message_feedback"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    message_id = Column(UUID(as_uuid=True), nullable=False, index=True)
+    feedback = Column(String(20), nullable=False)  # 'helpful' | 'not_helpful'
+    user_id = Column(UUID(as_uuid=True), nullable=True)
+    created_at = Column(DateTime, default=datetime.now(timezone.utc))
     created_at = Column(DateTime, default=datetime.now(timezone.utc))
 
 
@@ -159,12 +169,19 @@ def _bootstrap_admin():
             session.commit()
     except IntegrityError:
         session.rollback()
+        logger = __import__("logging").getLogger(__name__)
+        logger.warning("Admin bootstrap: IntegrityError (concurrent init?), rolling back")
     finally:
         session.close()
 
 
 def init_db():
     Base.metadata.create_all(bind=engine)
+
+    # Ensure pg_trgm extension for trigram fuzzy search indexes
+    with engine.connect() as conn:
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+        conn.commit()
 
     # Create indexes for common query patterns (CONCURRENTLY not available in transaction)
     from sqlalchemy import text as sa_text
@@ -176,6 +193,8 @@ def init_db():
         "CREATE INDEX IF NOT EXISTS idx_documents_status ON documents(status)",
         "CREATE INDEX IF NOT EXISTS idx_documents_filename_folder ON documents(filename, folder_path)",
         "CREATE INDEX IF NOT EXISTS idx_chunk_vectors_document_id ON chunk_vectors(document_id)",
+        # Trigram index for fuzzy document filename search
+        "CREATE INDEX IF NOT EXISTS idx_documents_filename_trgm ON documents USING gin (filename gin_trgm_ops)",
     ]
     with engine.connect() as conn:
         for idx in indexes:

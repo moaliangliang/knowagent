@@ -1,6 +1,10 @@
 import { fetchWithTimeout, extractError } from "./fetch-utils";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || (
+  typeof window !== "undefined" && window.location.host === "localhost:3000"
+    ? "http://localhost:8000"
+    : ""
+);
 
 export interface Document {
   id: string;
@@ -43,9 +47,12 @@ export async function uploadDocument(file: File, permission = "public", groupIds
   return response.json();
 }
 
-export async function listDocuments(folder = ""): Promise<Document[]> {
-  const params = folder ? `?folder=${encodeURIComponent(folder)}` : "";
-  const response = await fetchWithTimeout(`${API_BASE}/api/documents${params}`, {
+export async function listDocuments(folder = "", search = ""): Promise<Document[]> {
+  const params = new URLSearchParams();
+  if (folder) params.set("folder", folder);
+  if (search) params.set("search", search);
+  const qs = params.toString();
+  const response = await fetchWithTimeout(`${API_BASE}/api/documents${qs ? `?${qs}` : ""}`, {
     credentials: "include",
   });
   if (!response.ok) throw new Error(await extractError(response));
@@ -76,6 +83,57 @@ export async function createDocumentFolder(name: string): Promise<void> {
     credentials: "include",
   });
   if (!res.ok) throw new Error(await extractError(res));
+}
+
+export interface AnalyticsSummary {
+  period_days: number;
+  total_conversations: number;
+  recent_conversations: number;
+  total_messages: number;
+  recent_messages: number;
+  total_feedback: number;
+  helpful: number;
+  not_helpful: number;
+  helpful_rate: number;
+  recent_helpful: number;
+  recent_not_helpful: number;
+  recent_helpful_rate: number;
+  top_queries: { query: string; count: number }[];
+  daily_active_conversations: number;
+}
+
+export interface FeedbackTrend {
+  date: string;
+  helpful: number;
+  not_helpful: number;
+  total: number;
+}
+
+export async function getAnalyticsSummary(days = 7): Promise<AnalyticsSummary> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/analytics/summary?days=${days}`,
+    { credentials: "include" }
+  );
+  if (!res.ok) throw new Error(await extractError(res));
+  return res.json();
+}
+
+export async function getFeedbackTrend(days = 14): Promise<FeedbackTrend[]> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/analytics/feedback-trend?days=${days}`,
+    { credentials: "include" }
+  );
+  if (!res.ok) throw new Error(await extractError(res));
+  return res.json();
+}
+
+export async function submitFeedback(messageId: string, feedback: "helpful" | "not_helpful"): Promise<void> {
+  await fetchWithTimeout(`${API_BASE}/api/chat/feedback`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message_id: messageId, feedback }),
+    credentials: "include",
+  });
 }
 
 export async function reprocessDocument(id: string): Promise<Document> {

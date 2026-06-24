@@ -7,7 +7,6 @@ import httpx
 logger = logging.getLogger(__name__)
 
 WECOM_API_BASE = "https://qyapi.weixin.qq.com/cgi-bin"
-WECOM_OAUTH_BASE = "https://open.weixin.qq.com/connect/oauth2"
 WECOM_QRCONNECT_BASE = "https://open.work.weixin.qq.com/wwopen/sso"
 TOKEN_REFRESH_THRESHOLD = 600
 
