@@ -1,3 +1,11 @@
+"""Chat API 端点。
+
+主要修改:
+  - 用户输入先经过 HITL 审批解析器
+  - 如果是审批回复 → 直接执行已审批操作
+  - 否则正常走 LangGraph Agent
+"""
+
 import json
 import logging
 import os
@@ -11,10 +19,16 @@ from sqlalchemy.orm import Session
 from sse_starlette.sse import EventSourceResponse
 
 from app.agent.graph import agent_graph
+from app.agent.nodes import execute_approved_mutation
 from app.auth.deps import require_auth
 from app.config import settings
 from app.db.models import Conversation, Message, MessageFeedback
 from app.db.session import get_db
+from app.harness.threat_detection import scan_input
+from app.harness.events import AuditLogger, AuditEntry
+from app.hitl.parser import parse_approval_response
+from app.hitl.store import get_store
+from app.hitl.preview import get_display_name
 
 logger = logging.getLogger("knowagent.analytics")
 router = APIRouter()
@@ -62,6 +76,84 @@ async def chat(
         start_time = time.time()
         user_id = _user.get("sub") if _user else "anonymous"
         try:
+            # ── Harness: 提示注入检测 ──
+            threat = scan_input(request.message)
+            if threat.blocked:
+                logger.warning(f"Threat blocked [{user_id}]: {threat.reason} | {request.message[:100]}")
+                yield {"event": "error", "data": json.dumps({
+                    "error": f"🛡️ 输入被安全策略拦截: {threat.reason}",
+                })}
+                return
+            # ──────────────────────────
+
+            # ══════════════════════════════════════════════
+            # HITL: 检查用户消息是否为审批回复
+            # ══════════════════════════════════════════════
+            approval_action = parse_approval_response(request.message)
+            if approval_action:
+                store = get_store()
+                request_id = approval_action.get("request_id")
+
+                # 查找待审批请求
+                if request_id:
+                    pending = store.get(request_id)
+                else:
+                    # 没有指定 request_id → 取该用户最新的 pending
+                    pending_list = store.list_pending(user_id=user_id)
+                    pending = pending_list[0] if pending_list else None
+
+                if not pending:
+                    yield {"event": "token", "data": "当前没有待审批的操作。"}
+                    return
+
+                if pending["status"] != "pending":
+                    yield {"event": "token", "data": f"该审批请求已处理（状态: {pending['status']}）。"}
+                    return
+
+                display_name = get_display_name(pending["tool_name"])
+
+                if approval_action["action"] == "approve":
+                    # ✅ 批准 → 执行操作
+                    yield {"event": "token", "data": f"✅ 已批准「{display_name}」，正在执行..."}
+
+                    store.update(request_id or pending["request_id"], {
+                        "status": "approved",
+                        "resolved_at": time.time(),
+                        "resolved_by": user_id,
+                    })
+
+                    # 执行工具
+                    result = execute_approved_mutation(
+                        pending["tool_name"],
+                        pending["params"],
+                    )
+
+                    # 记录执行结果
+                    store.update(request_id or pending["request_id"], {
+                        "execution_success": not result.startswith("Error"),
+                        "execution_result": result[:1000],
+                    })
+
+                    yield {"event": "token", "data": f"\n\n{result}"}
+
+                elif approval_action["action"] == "reject":
+                    # ❌ 拒绝
+                    store.update(request_id or pending["request_id"], {
+                        "status": "rejected",
+                        "resolved_at": time.time(),
+                        "resolved_by": user_id,
+                    })
+                    yield {"event": "token", "data": f"❌ 已拒绝「{display_name}」"}
+
+                # 完成 SSE 流
+                yield {"event": "done", "data": json.dumps({
+                    "conversation_id": conv_id,
+                    "message_id": str(uuid.uuid4()),
+                })}
+                return
+            # ══════════════════════════════════════════════
+
+            # ── 对话管理 ──
             conv = db.query(Conversation).filter(Conversation.id == conv_id).first()
             if not conv:
                 conv = Conversation(id=conv_id, title=request.message[:50])
@@ -89,7 +181,10 @@ async def chat(
                 elif msg.role == "assistant":
                     langchain_messages.append(AIMessage(content=msg.content))
 
-            inputs = {"messages": langchain_messages}
+            inputs = {
+                "messages": langchain_messages,
+                "conversation_id": conv_id,
+            }
 
             # Pass user context for permission-aware retrieval
             if _user:

@@ -885,7 +885,8 @@ class WindchillODataClient:
 
     def query_users(self, limit: int = 20) -> list[dict[str, Any]]:
         """查询 Windchill 用户列表。"""
-        url = f"{self.base_url}/v3/PrincipalMgmt/Users?$top={limit}&$select=Name,FullName,Email"
+        # 注意: 该版本 Users 实体的邮箱字段是 EMail（大写 M），不是 Email
+        url = f"{self.base_url}/v3/PrincipalMgmt/Users?$top={limit}&$select=Name,FullName,EMail"
         data = self._get(url)
         return data.get("value", [])
 

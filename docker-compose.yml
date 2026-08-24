@@ -102,6 +102,20 @@ services:
           memory: 6G
           cpus: "4"
 
+  beat:
+    build: ./backend
+    restart: unless-stopped
+    command: celery -A app.celery_app beat --loglevel=info
+    environment:
+      DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/knowledge_agent"
+      REDIS_URL: "redis://redis:6379/0"
+      JWT_SECRET_KEY: "${JWT_SECRET_KEY:-change-me-in-production}"
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
   worker:
     build: ./backend
     restart: unless-stopped

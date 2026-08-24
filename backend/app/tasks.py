@@ -130,3 +130,62 @@ def parse_excel_bom_task(file_content: bytes, filename: str):
         "matched": matched_count,
         "unmatched": unmatched_count,
     }
+
+
+# ── HITL 定时任务 ──
+
+@celery_app.task
+def hitl_cleanup_expired():
+    """定时清理超时的审批请求（建议每 5 分钟执行一次）。"""
+    from app.hitl.store import cleanup_expired
+    count = cleanup_expired()
+    if count:
+        logger.info(f"HITL cleanup: {count} expired approval requests marked as expired")
+    return count
+
+
+@celery_app.task(bind=True, max_retries=1, default_retry_delay=30)
+def hitl_execute_approved(self, request_id: str):
+    """异步执行已审批的 Windchill 操作。
+
+    由 WeCom 审批回调或管理后台触发。
+    """
+    from app.hitl.store import get_store
+
+    store = get_store()
+    pending = store.get(request_id)
+
+    if not pending:
+        logger.warning(f"HITL execute: request {request_id} not found")
+        return {"status": "error", "message": "请求不存在"}
+
+    if pending["status"] != "approved":
+        logger.warning(f"HITL execute: request {request_id} status={pending['status']}")
+        return {"status": "error", "message": f"状态不是 approved: {pending['status']}"}
+
+    from app.agent.nodes import execute_approved_mutation
+    from app.hitl.wecom_approval import send_execution_notification
+
+    try:
+        result = execute_approved_mutation(pending["tool_name"], pending["params"])
+        success = not result.startswith("Error")
+
+        store.update(request_id, {
+            "execution_success": success,
+            "execution_result": result[:1000],
+        })
+
+        send_execution_notification(
+            request_id, pending["tool_name"], result, success,
+            pending.get("resolved_by", ""),
+        )
+
+        return {"status": "success" if success else "error", "result": result[:200]}
+
+    except Exception as e:
+        logger.exception(f"HITL execute failed: {request_id}")
+        store.update(request_id, {
+            "execution_success": False,
+            "execution_result": f"Error: {e}",
+        })
+        return {"status": "error", "message": str(e)}

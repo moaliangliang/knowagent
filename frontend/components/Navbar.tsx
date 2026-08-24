@@ -46,6 +46,12 @@ export default function Navbar() {
             >
               分析看板
             </Link>
+            <Link
+              href="/admin/approvals"
+              className="text-sm text-gray-600 hover:text-gray-900"
+            >
+              审批管理
+            </Link>
           </>
         )}
       </div>

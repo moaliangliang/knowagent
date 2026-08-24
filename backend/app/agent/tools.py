@@ -4,19 +4,24 @@ from typing import Any
 import base64
 import httpx
 
+from contextvars import ContextVar
+
 from app.config import settings
+from app.harness.registry import PermissionLevel, register_tool
 from app.rag.retriever import HybridRetriever, rewrite_query
 
 retriever = HybridRetriever()
-_current_user: dict = {}  # thread-local user context, set before each agent invocation
+# 替换全局字典为 ContextVar（线程安全 + 异步安全）
+_current_user: ContextVar[dict] = ContextVar("_current_user", default={})
 
 
 def knowledge_retrieve(query: str) -> str:
     """Search the enterprise knowledge base for relevant documents. Use when the question asks about internal documentation, policies, or company knowledge."""
+    _cu = _current_user.get() or {}
     results: list[dict[str, Any]] = retriever.retrieve(
         query,
-        user_id=_current_user.get("user_id"),
-        user_role=_current_user.get("user_role"),
+        user_id=_cu.get("user_id"),
+        user_role=_cu.get("user_role"),
     )
     if not results:
         return "No relevant knowledge found."
@@ -385,45 +390,7 @@ def windchill_create_document(name: str, title: str = "", description: str = "",
         return json.dumps({"error": f"创建文档失败: {str(e)}"})
 
 
-def _windchill_create_document_with_file_deprecated(name: str, filepath: str, title: str = "", description: str = "") -> str:
-    """在 Windchill 中创建新文档并上传文件作为主内容。name=文档名称, filepath=文件路径, title=文档标题(可选), description=文档描述(可选)"""
-    import os
-    if not os.path.exists(filepath):
-        return f"文件不存在: {filepath}"
-    try:
-        with open(filepath, 'rb') as f:
-            file_content = f.read()
-        filename = os.path.basename(filepath)
-        ext = os.path.splitext(filename)[1].lower()
-        mime_map = {'.txt': 'text/plain', '.pdf': 'application/pdf', '.doc': 'application/msword',
-                    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                    '.xls': 'application/vnd.ms-excel', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
-                    '.zip': 'application/zip', '.md': 'text/markdown', '.py': 'text/x-python'}
-        mime_type = mime_map.get(ext, 'application/octet-stream')
-
-        # Step 1: 创建文档
-        client = _get_wc_client()
-        result = client.create_document(name=name, title=title or name, description=description)
-        created = result.get("value", [{}])[0]
-        doc_id = created.get("ID", "")
-        client.close()
-
-        # Step 2: 用独立客户端上传文件（避免 httpx session 状态干扰）
-        upload_client = _get_wc_client()
-        upload_result = upload_client.upload_document_content(doc_id, file_content, filename, mime_type)
-        upload_client.close()
-
-        return (
-            f"文档创建并上传文件成功！\n"
-            f"  编号: {created.get('Number', '')}\n"
-            f"  名称: {created.get('Name', '')}\n"
-            f"  版本: {created.get('Version', '')}\n"
-            f"  上传文件: {filename} ({len(file_content)} 字节)\n"
-            f"  描述: {description[:50] + '...' if description else '无'}"
-        )
-    except Exception as e:
-        return json.dumps({"error": f"创建文档并上传文件失败: {str(e)}"})
+# 废弃函数已移除 — 使用 windchill_create_document（支持上传文件）
 
 
 # ── 通过 OData REST API 的生命周期/工作流操作 ─────────
@@ -2308,6 +2275,472 @@ def desktop_agent_command(agent_id: str = "", command: str = "", params: str = "
         return _json.dumps({"error": str(e)}) if isinstance({}, dict) else f"错误: {e}"
 
 
+def _format_part(part: dict[str, Any]) -> str:
+    """格式化物料信息为可读文本。"""
+    lines = [
+        f"物料编号: {part.get('Number', '')}",
+        f"物料名称: {part.get('Name', '')}",
+        f"版本: {part.get('Version', '')}",
+        f"状态: {part.get('State', {}).get('Display', '')}",
+        f"修订: {part.get('Revision', '')}",
+        f"查看: {part.get('View', '')}",
+
+
+
+
+
+
+
+
+
+
+
+
+    ]
+    for attr, label in [
+        ("ComTrrdcMAT", "材料"),
+        ("ComTrrdcZWMC", "中文名称"),
+        ("ComTrrdcYWMC", "英文名称"),
+        ("ComTrrdcDesignLevel", "设计等级"),
+    ]:
+        val = part.get(attr)
+        if val:
+            display = val.get("Display", val) if isinstance(val, dict) else val
+            lines.append(f"{label}: {display}")
+
+    # 分类信息
+    cls = part.get("Cls")
+    if cls:
+        lines.append(f"分类: {cls.get('ClfNodeDisplayName', '')}")
+        lines.append(f"分类路径: {cls.get('ClfNodeHierarchyDisplayName', '')}")
+
+    lines.append(f"容器: {part.get('CabinetName', '')}")
+    lines.append(f"创建者: {part.get('CreatedBy', '')}")
+    lines.append(f"创建时间: {part.get('CreatedOn', '')}")
+    return "\n".join(lines)
+
+# ── 文档扩展操作（OData DocMgmt）────────────────────────
+
+
+@register_tool("windchill_query_cad_documents", permission=PermissionLevel.READONLY, category="windchill")
+def windchill_query_cad_documents(folder: str = "", max_results: str = "20") -> str:
+    """查询 Windchill CAD 文档列表。通过 OData CADDocumentMgmt API。folder=文件夹路径(可选), max_results=最大返回条数"""
+    try:
+        from app.windchill.client import create_client_from_settings
+        client = create_client_from_settings()
+        try:
+            items = client.query_cad_documents(folder=folder, limit=int(max_results))
+            if not items:
+                return "Windchill 中没有 CAD 文档。"
+            lines = [f"共 {len(items)} 个 CAD 文档:\n"]
+            for item in items:
+                lines.append(
+                    f"- {item.get('Number', '')} | {item.get('Name', '')}\n"
+                    f"  版本: {item.get('Version', '')} | "
+                    f"状态: {item.get('State', {}).get('Display', '')}"
+                )
+            return "\n".join(lines)
+        except Exception as e:
+            return json.dumps({"error": f"查询 CAD 文档失败: {str(e)}"})
+        finally:
+            client.close()
+    except Exception as e:
+        return json.dumps({"error": f"连接 Windchill 失败: {str(e)}"})
+
+
+@register_tool("windchill_query_classification_nodes", permission=PermissionLevel.READONLY, category="windchill")
+def windchill_query_classification_nodes(parent: str = "") -> str:
+    """查询 Windchill 分类树节点。通过 OData ClfStructure API。parent=父节点 InternalName(可选，空则返回根节点)"""
+    try:
+        from app.windchill.client import create_client_from_settings
+        client = create_client_from_settings()
+        try:
+            items = client.query_classification_nodes(parent=parent)
+            if not items:
+                return "没有分类节点。"
+            lines = [f"共 {len(items)} 个分类节点:\n"]
+            for item in items:
+                lines.append(
+                    f"- {item.get('DisplayName', item.get('Name', ''))} "
+                    f"({item.get('InternalName', '')})"
+                )
+            return "\n".join(lines)
+        except Exception as e:
+            return json.dumps({"error": f"查询分类节点失败: {str(e)}"})
+        finally:
+            client.close()
+    except Exception as e:
+        return json.dumps({"error": f"连接 Windchill 失败: {str(e)}"})
+
+
+@register_tool("windchill_query_container_contexts", permission=PermissionLevel.READONLY, category="windchill")
+def windchill_query_container_contexts() -> str:
+    """查询 Windchill 可用容器上下文列表。通过 OData DataAdmin API。"""
+    try:
+        from app.windchill.client import create_client_from_settings
+        client = create_client_from_settings()
+        try:
+            items = client.query_container_contexts()
+            if not items:
+                return "没有可用的容器上下文。"
+            lines = [f"共 {len(items)} 个容器:\n"]
+            for item in items:
+                lines.append(
+                    f"- {item.get('DisplayName', item.get('Name', ''))} "
+                    f"({item.get('ContainerType', '')})"
+                )
+            return "\n".join(lines)
+        except Exception as e:
+            return json.dumps({"error": f"查询容器上下文失败: {str(e)}"})
+        finally:
+            client.close()
+    except Exception as e:
+        return json.dumps({"error": f"连接 Windchill 失败: {str(e)}"})
+
+
+@register_tool("windchill_query_change_notices", permission=PermissionLevel.READONLY, category="windchill")
+def windchill_query_change_notices(max_results: str = "20") -> str:
+    """查询 Windchill 变更通告(CN)列表。通过 OData ChangeMgmt API。"""
+    try:
+        from app.windchill.client import create_client_from_settings
+        client = create_client_from_settings()
+        try:
+            items = client.query_change_notices(limit=int(max_results))
+            if not items:
+                return "Windchill 中没有变更通告。"
+            lines = [f"共 {len(items)} 个变更通告:\n"]
+            for item in items:
+                lines.append(
+                    f"- {item.get('Number', '')} | {item.get('Name', '')}\n"
+                    f"  状态: {item.get('State', {}).get('Display', '')} | "
+                    f"创建时间: {item.get('CreatedOn', '')}"
+                )
+            return "\n".join(lines)
+        except Exception as e:
+            return json.dumps({"error": f"查询变更通告失败: {str(e)}"})
+        finally:
+            client.close()
+    except Exception as e:
+        return json.dumps({"error": f"连接 Windchill 失败: {str(e)}"})
+
+
+@register_tool("windchill_get_part_structure", permission=PermissionLevel.READONLY, category="windchill")
+def windchill_get_part_structure(part_number: str) -> str:
+    """查询 Windchill 物料的深层结构树（GetPartStructure）。part_number=物料编号。比 query_bom 返回更深的结构信息"""
+    try:
+        from app.windchill.client import create_client_from_settings
+        client = create_client_from_settings()
+        try:
+            items = client.get_part_structure(part_number)
+            if not items:
+                return f"物料 {part_number} 没有下级结构。"
+            lines = [f"物料 {part_number} 的结构树（{len(items)} 条）:\n"]
+            for item in items:
+                part = item.get("Part", {})
+                lines.append(
+                    f"- {part.get('Number', '')} | {part.get('Name', '')} | "
+                    f"数量: {item.get('Quantity', '')}"
+                )
+            return "\n".join(lines)
+        except ValueError as e:
+            return str(e)
+        except Exception as e:
+            return json.dumps({"error": f"查询结构树失败: {str(e)}"})
+        finally:
+            client.close()
+    except Exception as e:
+        return json.dumps({"error": f"连接 Windchill 失败: {str(e)}"})
+
+
+@register_tool("windchill_get_valid_state_transitions", permission=PermissionLevel.READONLY, category="windchill")
+def windchill_get_valid_state_transitions(number: str) -> str:
+    """查询 Windchill 物料的合法状态转换。number=物料编号。返回该物料可流转到的所有生命周期状态"""
+    try:
+        from app.windchill.client import create_client_from_settings
+        client = create_client_from_settings()
+        try:
+            valid = client.get_valid_state_transitions(number)
+            if not valid:
+                return f"物料 {number} 没有可用的状态转换。"
+            states_str = "、".join(f"{s['display']}({s['value']})" for s in valid)
+            return f"物料 {number} 可流转到的状态：\n{states_str}"
+        except ValueError as e:
+            return str(e)
+        except Exception as e:
+            return json.dumps({"error": f"查询状态转换失败: {str(e)}"})
+        finally:
+            client.close()
+    except Exception as e:
+        return json.dumps({"error": f"连接 Windchill 失败: {str(e)}"})
+
+
+@register_tool("windchill_update_document", permission=PermissionLevel.SENSITIVE, category="windchill")
+def windchill_update_document(number: str, field: str = "", value: str = "") -> str:
+    """更新 Windchill 文档属性。通过 OData UpdateDocuments 操作。number=文档编号, field=属性名(如 Name/Title/Description), value=新值"""
+    try:
+        from app.windchill.client import create_client_from_settings
+        client = create_client_from_settings()
+        try:
+            FIELD_MAP = {
+                "名称": "Name", "name": "Name",
+                "标题": "Title", "title": "Title",
+                "描述": "Description", "description": "Description",
+            }
+            api_field = FIELD_MAP.get(field, field)
+            result = client.update_document(number, {api_field: value})
+            updated = result.get("value", [{}])[0]
+            return (
+                f"✅ 文档 {number} 更新成功！\n"
+                f"  名称: {updated.get('Name', '')}\n"
+                f"  版本: {updated.get('Version', '')}"
+            )
+        except ValueError as e:
+            return str(e)
+        except Exception as e:
+            return json.dumps({"error": f"更新文档失败: {str(e)}"})
+        finally:
+            client.close()
+    except Exception as e:
+        return json.dumps({"error": f"连接 Windchill 失败: {str(e)}"})
+
+
+@register_tool("windchill_delete_document", permission=PermissionLevel.DANGEROUS, category="windchill")
+def windchill_delete_document(number: str) -> str:
+    """删除 Windchill 文档。通过 OData DeleteDocuments 操作。number=文档编号。⚠️ 不可逆操作"""
+    try:
+        from app.windchill.client import create_client_from_settings
+        client = create_client_from_settings()
+        try:
+            result = client.delete_document(number)
+            return f"✅ 文档 {number} 已删除。\n结果: {json.dumps(result, ensure_ascii=False)[:300]}"
+        except ValueError as e:
+            return str(e)
+        except Exception as e:
+            return json.dumps({"error": f"删除文档失败: {str(e)}"})
+        finally:
+            client.close()
+    except Exception as e:
+        return json.dumps({"error": f"连接 Windchill 失败: {str(e)}"})
+
+
+@register_tool("windchill_revise_document", permission=PermissionLevel.SENSITIVE, category="windchill")
+def windchill_revise_document(number: str) -> str:
+    """修订（升版）Windchill 文档。通过 OData ReviseDocuments 操作创建新版本。number=文档编号"""
+    try:
+        from app.windchill.client import create_client_from_settings
+        client = create_client_from_settings()
+        try:
+            result = client.revise_document(number)
+            revised = result.get("value", [{}])[0]
+            return (
+                f"✅ 文档 {number} 已成功升版！\n"
+                f"  新版本: {revised.get('Version', '')}\n"
+                f"  新文档ID: {revised.get('ID', '')}"
+            )
+        except ValueError as e:
+            return str(e)
+        except Exception as e:
+            return json.dumps({"error": f"升版文档失败: {str(e)}"})
+        finally:
+            client.close()
+    except Exception as e:
+        return json.dumps({"error": f"连接 Windchill 失败: {str(e)}"})
+
+
+@register_tool("windchill_set_document_state", permission=PermissionLevel.SENSITIVE, category="windchill")
+def windchill_set_document_state(number: str, state: str) -> str:
+    """设置 Windchill 文档生命周期状态。通过 OData SetStateDocuments 操作。number=文档编号, state=目标状态(如 INWORK/RELEASED，先用 get_valid_state_transitions 查询合法状态)"""
+    try:
+        from app.windchill.client import create_client_from_settings
+        client = create_client_from_settings()
+        try:
+            result = client.set_document_state(number, state)
+            updated = result.get("value", [{}])[0]
+            return (
+                f"✅ 文档 {number} 状态已变更为 {state}！\n"
+                f"  当前状态: {updated.get('State', {}).get('Display', '')}\n"
+                f"  版本: {updated.get('Version', '')}"
+            )
+        except ValueError as e:
+            return str(e)
+        except Exception as e:
+            return json.dumps({"error": f"变更文档状态失败: {str(e)}"})
+        finally:
+            client.close()
+    except Exception as e:
+        return json.dumps({"error": f"连接 Windchill 失败: {str(e)}"})
+
+
+@register_tool("windchill_undo_checkout_part", permission=PermissionLevel.SENSITIVE, category="windchill")
+def windchill_undo_checkout_part(number: str) -> str:
+    """撤销 Windchill 物料的检出状态。通过 OData UndoCheckOutParts 操作。number=物料编号"""
+    try:
+        from app.windchill.client import create_client_from_settings
+        client = create_client_from_settings()
+        try:
+            result = client.undo_checkout_part(number)
+            return f"✅ 物料 {number} 已撤销检出。\n结果: {json.dumps(result, ensure_ascii=False)[:300]}"
+        except ValueError as e:
+            return str(e)
+        except Exception as e:
+            return json.dumps({"error": f"撤销检出失败: {str(e)}"})
+        finally:
+            client.close()
+    except Exception as e:
+        return json.dumps({"error": f"连接 Windchill 失败: {str(e)}"})
+
+
+@register_tool("windchill_set_change_order_state", permission=PermissionLevel.SENSITIVE, category="windchill")
+def windchill_set_change_order_state(number: str, state: str) -> str:
+    """设置 Windchill 变更通告(CO)的状态。通过 OData SetStateChangeOrders 操作。number=变更通告编号, state=目标状态(如 INWORK/RELEASED)"""
+    try:
+        from app.windchill.client import create_client_from_settings
+        client = create_client_from_settings()
+        try:
+            result = client.set_change_order_state(number, state)
+            updated = result.get("value", [{}])[0]
+            return (
+                f"✅ 变更通告 {number} 状态已变更为 {state}！\n"
+                f"  当前状态: {updated.get('State', {}).get('Display', '')}"
+            )
+        except ValueError as e:
+            return str(e)
+        except Exception as e:
+            return json.dumps({"error": f"变更通告状态失败: {str(e)}"})
+        finally:
+            client.close()
+    except Exception as e:
+        return json.dumps({"error": f"连接 Windchill 失败: {str(e)}"})
+
+
+@register_tool("windchill_set_change_request_state", permission=PermissionLevel.SENSITIVE, category="windchill")
+def windchill_set_change_request_state(number: str, state: str) -> str:
+    """设置 Windchill 变更请求(CR)的状态。通过 OData SetStateChangeRequests 操作。number=变更请求编号, state=目标状态"""
+    try:
+        from app.windchill.client import create_client_from_settings
+        client = create_client_from_settings()
+        try:
+            result = client.set_change_request_state(number, state)
+            updated = result.get("value", [{}])[0]
+            return (
+                f"✅ 变更请求 {number} 状态已变更为 {state}！\n"
+                f"  当前状态: {updated.get('State', {}).get('Display', '')}"
+            )
+        except ValueError as e:
+            return str(e)
+        except Exception as e:
+            return json.dumps({"error": f"变更请求状态失败: {str(e)}"})
+        finally:
+            client.close()
+    except Exception as e:
+        return json.dumps({"error": f"连接 Windchill 失败: {str(e)}"})
+
+
+# ── 部件清单操作（OData PartListMgmt）──────────────────
+
+
+@register_tool("windchill_create_part_list", permission=PermissionLevel.SENSITIVE, category="windchill")
+def windchill_create_part_list(name: str, number: str = "") -> str:
+    """创建 Windchill 零件清单(PartList)。通过 OData PartListMgmt API。name=清单名称, number=清单编号(可选)"""
+    try:
+        from app.windchill.client import create_client_from_settings
+        client = create_client_from_settings()
+        try:
+            result = client.create_part_list(name=name, number=number)
+            created = result.get("value", [{}])[0]
+            return (
+                f"✅ 零件清单创建成功！\n"
+                f"  编号: {created.get('Number', '')}\n"
+                f"  名称: {created.get('Name', '')}\n"
+                f"  清单ID: {created.get('ID', '')}"
+            )
+        except Exception as e:
+            return json.dumps({"error": f"创建零件清单失败: {str(e)}"})
+        finally:
+            client.close()
+    except Exception as e:
+        return json.dumps({"error": f"连接 Windchill 失败: {str(e)}"})
+
+
+@register_tool("windchill_add_part_list_item", permission=PermissionLevel.SENSITIVE, category="windchill")
+def windchill_add_part_list_item(part_list_id: str, part_number: str, quantity: float = 1.0) -> str:
+    """向 Windchill 零件清单添加物料项。通过 OData PartListMgmt API。part_list_id=清单ID(从查询结果获取), part_number=物料编号, quantity=数量(默认1)"""
+    try:
+        from app.windchill.client import create_client_from_settings
+        client = create_client_from_settings()
+        try:
+            result = client.add_part_list_item(
+                part_list_id=part_list_id,
+                part_number=part_number,
+                quantity=quantity,
+            )
+            return f"✅ 物料 {part_number} 已添加到清单 {part_list_id}。\n结果: {json.dumps(result, ensure_ascii=False)[:300]}"
+        except ValueError as e:
+            return str(e)
+        except Exception as e:
+            return json.dumps({"error": f"添加清单项失败: {str(e)}"})
+        finally:
+            client.close()
+    except Exception as e:
+        return json.dumps({"error": f"连接 Windchill 失败: {str(e)}"})
+
+
+@register_tool("windchill_delete_part_list", permission=PermissionLevel.DANGEROUS, category="windchill")
+def windchill_delete_part_list(part_list_id: str) -> str:
+    """删除 Windchill 零件清单。通过 OData PartListMgmt API。part_list_id=清单ID。⚠️ 不可逆操作"""
+    try:
+        from app.windchill.client import create_client_from_settings
+        client = create_client_from_settings()
+        try:
+            result = client.delete_part_list(part_list_id)
+            return f"✅ 零件清单 {part_list_id} 已删除。"
+        except ValueError as e:
+            return str(e)
+        except Exception as e:
+            return json.dumps({"error": f"删除零件清单失败: {str(e)}"})
+        finally:
+            client.close()
+    except Exception as e:
+        return json.dumps({"error": f"连接 Windchill 失败: {str(e)}"})
+
+
+@register_tool("windchill_create_documents_batch", permission=PermissionLevel.SENSITIVE, category="windchill")
+def windchill_create_documents_batch(documents: str) -> str:
+    """批量创建 Windchill 文档。通过 OData CreateDocuments 操作。documents=JSON数组字符串，每项含 name(必填), title(可选), description(可选)"""
+    try:
+        docs = json.loads(documents)
+        if not isinstance(docs, list) or not docs:
+            return "参数 documents 必须是包含至少一个文档的 JSON 数组。"
+        # 转换为 client 期望格式
+        payload = []
+        for d in docs:
+            payload.append({
+                "Name": d.get("name", d.get("Name", "")),
+                "Title": d.get("title", d.get("Title", "")),
+                "Description": d.get("description", d.get("Description", "")),
+            })
+        from app.windchill.client import create_client_from_settings
+        client = create_client_from_settings()
+        try:
+            result = client.create_documents_batch(payload)
+            created = result.get("value", [])
+            lines = [f"✅ 批量创建完成，共 {len(created)} 个文档:\n"]
+            for doc in created:
+                lines.append(
+                    f"- {doc.get('Number', '')} | {doc.get('Name', '')} | "
+                    f"版本: {doc.get('Version', '')}"
+                )
+            return "\n".join(lines)
+        except Exception as e:
+            return json.dumps({"error": f"批量创建文档失败: {str(e)}"})
+        finally:
+            client.close()
+    except json.JSONDecodeError as e:
+        return json.dumps({"error": f"documents 参数不是合法 JSON: {str(e)}"})
+    except Exception as e:
+        return json.dumps({"error": f"连接 Windchill 失败: {str(e)}"})
+
+
 TOOL_MAP = {
     "knowledge_retrieve": knowledge_retrieve,
     "web_search": web_search,
@@ -2365,6 +2798,25 @@ TOOL_MAP = {
     "windchill_set_preference": windchill_set_preference,
     "windchill_system_rehost": windchill_system_rehost,
     "windchill_system_clone": windchill_system_clone,
+    # ── 文档扩展操作 ──
+    "windchill_query_cad_documents": windchill_query_cad_documents,
+    "windchill_query_classification_nodes": windchill_query_classification_nodes,
+    "windchill_query_container_contexts": windchill_query_container_contexts,
+    "windchill_query_change_notices": windchill_query_change_notices,
+    "windchill_get_part_structure": windchill_get_part_structure,
+    "windchill_get_valid_state_transitions": windchill_get_valid_state_transitions,
+    "windchill_update_document": windchill_update_document,
+    "windchill_delete_document": windchill_delete_document,
+    "windchill_revise_document": windchill_revise_document,
+    "windchill_set_document_state": windchill_set_document_state,
+    "windchill_undo_checkout_part": windchill_undo_checkout_part,
+    "windchill_set_change_order_state": windchill_set_change_order_state,
+    "windchill_set_change_request_state": windchill_set_change_request_state,
+    # ── 部件清单操作 ──
+    "windchill_create_part_list": windchill_create_part_list,
+    "windchill_add_part_list_item": windchill_add_part_list_item,
+    "windchill_delete_part_list": windchill_delete_part_list,
+    "windchill_create_documents_batch": windchill_create_documents_batch,
 }
 
 
@@ -2416,46 +2868,15 @@ def get_tool_definitions() -> list[dict]:
 
 # ── 辅助函数 ────────────────────────────────────────────────
 
-def _format_part(part: dict[str, Any]) -> str:
-    """格式化物料信息为可读文本。"""
-    lines = [
-        f"物料编号: {part.get('Number', '')}",
-        f"物料名称: {part.get('Name', '')}",
-        f"版本: {part.get('Version', '')}",
-        f"状态: {part.get('State', {}).get('Display', '')}",
-        f"修订: {part.get('Revision', '')}",
-        f"查看: {part.get('View', '')}",
+# ── Harness 注册 ─────────────────────────────────────────
+# 将现有工具批量注册到 Harness Registry（自动生成 Schema）
+# 迁移完成后，新增工具应优先使用 @register_tool 装饰器
 
+from app.harness.registry import migrate_from_legacy  # noqa: E402
 
-
-
-
-
-
-
-
-
-
-
-    ]
-    for attr, label in [
-        ("ComTrrdcMAT", "材料"),
-        ("ComTrrdcZWMC", "中文名称"),
-        ("ComTrrdcYWMC", "英文名称"),
-        ("ComTrrdcDesignLevel", "设计等级"),
-    ]:
-        val = part.get(attr)
-        if val:
-            display = val.get("Display", val) if isinstance(val, dict) else val
-            lines.append(f"{label}: {display}")
-
-    # 分类信息
-    cls = part.get("Cls")
-    if cls:
-        lines.append(f"分类: {cls.get('ClfNodeDisplayName', '')}")
-        lines.append(f"分类路径: {cls.get('ClfNodeHierarchyDisplayName', '')}")
-
-    lines.append(f"容器: {part.get('CabinetName', '')}")
-    lines.append(f"创建者: {part.get('CreatedBy', '')}")
-    lines.append(f"创建时间: {part.get('CreatedOn', '')}")
-    return "\n".join(lines)
+_migrated = migrate_from_legacy(TOOL_MAP)
+if _migrated:
+    import logging as _log
+    _log.getLogger("knowagent.harness").info(
+        "Migrated %d legacy tools to Harness Registry", _migrated
+    )

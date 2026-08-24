@@ -113,6 +113,61 @@ class WeComClient:
                 return self._do_send(token, payload)
             raise
 
+    def send_template_card_message(
+        self,
+        touser: str,
+        title: str,
+        description: str,
+        task_id: str,
+        button_list: list[dict],
+        top_color: str = "FF3B30",
+        url: str = "",
+    ) -> dict:
+        """发送模板卡片消息（按钮交互版）。
+
+        Args:
+            touser: 接收人 userid（逗号分隔，或 @all）
+            title: 卡片标题
+            description: 卡片正文（支持 \n 换行）
+            task_id: 任务 ID（回调中会原样返回）
+            button_list: 按钮列表，每项 {"text": str, "style": int, "key": str}
+                style: 1=蓝色 2=红色 3=灰色
+                key: 点击后作为 EventKey 发送到回调
+            top_color: 顶栏颜色（默认红色）
+            url: 点击卡片跳转链接（可选）
+        """
+        token = self.token_manager.get_valid_token()
+        payload = {
+            "touser": touser,
+            "msgtype": "template_card",
+            "agentid": self._agent_id,
+            "template_card": {
+                "card_type": "button_interaction",
+                "main_title": {
+                    "title": title,
+                    "desc": description[:200],
+                },
+                "task_id": task_id,
+                "button_list": button_list[:3],  # 最多 3 个按钮
+            },
+        }
+
+        if url:
+            payload["template_card"]["card_action"] = {
+                "type": 1,
+                "url": url,
+            }
+
+        try:
+            return self._do_send(token, payload)
+        except WeComAPIError as e:
+            if e.errcode in (42001, 40014):
+                logger.info("Token expired, refreshing and retrying...")
+                self.token_manager._token = None
+                token = self.token_manager.get_valid_token()
+                return self._do_send(token, payload)
+            raise
+
     def _do_send(self, token: str, payload: dict) -> dict:
         url = f"{WECOM_API_BASE}/message/send?access_token={token}"
         with httpx.Client() as client:

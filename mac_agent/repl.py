@@ -33,10 +33,16 @@ import time
 # ── DeepSeek 集成 ─────────────────────────────────────────
 
 DEEPSEEK_API_KEY = ""
-DEEPSEEK_MODEL = "deepseek-chat"
+DEEPSEEK_MODEL = "deepseek-v4-flash"
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 
 # 尝试从 .env 读取
+_env_keys = ["DEEPSEEK_API_KEY", "DEEPSEEK_MODEL", "DEEPSEEK_BASE_URL"]
+_env_vars = {
+    "DEEPSEEK_API_KEY": None,
+    "DEEPSEEK_MODEL": None,
+    "DEEPSEEK_BASE_URL": None,
+}
 _env_files = [
     os.path.expanduser("~/.env"),
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env"),
@@ -49,18 +55,27 @@ for _ef in _env_files:
             with open(_env_path) as _f:
                 for _line in _f:
                     _line = _line.strip()
-                    if _line.startswith("DEEPSEEK_API_KEY="):
-                        DEEPSEEK_API_KEY = _line.split("=", 1)[1].strip().strip('"').strip("'")
-                        break
+                    for _key in _env_keys:
+                        if _line.startswith(f"{_key}=") and _env_vars[_key] is None:
+                            _env_vars[_key] = _line.split("=", 1)[1].strip().strip('"').strip("'")
         except Exception:
             pass
-    if DEEPSEEK_API_KEY:
+    if all(v is not None for v in _env_vars.values()):
         break
 
-# 也检查环境变量
+# 环境变量优先
 import os as _os_env
-if not DEEPSEEK_API_KEY:
-    DEEPSEEK_API_KEY = _os_env.environ.get("DEEPSEEK_API_KEY", "")
+for _key in _env_keys:
+    _val = _os_env.environ.get(_key)
+    if _val:
+        _env_vars[_key] = _val
+
+if _env_vars["DEEPSEEK_API_KEY"]:
+    DEEPSEEK_API_KEY = _env_vars["DEEPSEEK_API_KEY"]
+if _env_vars["DEEPSEEK_MODEL"]:
+    DEEPSEEK_MODEL = _env_vars["DEEPSEEK_MODEL"]
+if _env_vars["DEEPSEEK_BASE_URL"]:
+    DEEPSEEK_BASE_URL = _env_vars["DEEPSEEK_BASE_URL"]
 
 # 确保能找到 agent_core
 _AGENT_DIR = os.path.dirname(os.path.abspath(__file__))

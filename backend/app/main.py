@@ -8,15 +8,18 @@ from app.api.chat import router as chat_router
 from app.api.documents import router as documents_router
 from app.api.drawings import router as drawings_router
 from app.api.groups import router as groups_router
+from app.api.hitl_admin import router as hitl_admin_router
 from app.api.organizations import router as organizations_router
 from app.api.windchill_sync import router as windchill_router
 from app.auth.password import router as password_auth_router
 from app.auth.router import router as auth_router, init_auth
 from app.auth.wecom import router as wecom_router
 from app.config import settings
+from app.db.approval_models import init_approval_db
 from app.db.drawing_models import init_drawing_db, migrate_drawing_db
 from app.db.models import init_db
 from app.db.vector_store import init_vector_store
+from app.hitl.wecom_callback import router as hitl_wecom_router
 from app.log import setup_logging
 
 setup_logging()
@@ -47,6 +50,9 @@ app.include_router(windchill_router, prefix="/api")
 app.include_router(password_auth_router, prefix="/api/auth")
 app.include_router(auth_router, prefix="/api/auth")
 app.include_router(wecom_router, prefix="/api/auth/wecom")
+# HITL Web 路由
+app.include_router(hitl_wecom_router)
+app.include_router(hitl_admin_router)
 
 
 @app.get("/health")
@@ -66,6 +72,9 @@ async def health():
 @app.on_event("startup")
 async def startup():
     init_db()
+    init_approval_db()
+    from app.harness.events import init_audit_db
+    init_audit_db()
     init_vector_store()
     init_drawing_db()
     migrate_drawing_db()
